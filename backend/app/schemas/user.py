@@ -141,11 +141,16 @@ class UserStatusUpdate(BaseModel):
     is_active: bool
 
 
+class UserApprovalAvailabilityUpdate(BaseModel):
+    is_available_for_approvals: bool
+
+
 class UserResponse(BaseModel):
     id: uuid.UUID
     full_name: str
     email: EmailStr
     is_active: bool
+    is_available_for_approvals: bool
     must_change_password: bool
     roles: list[str]
 

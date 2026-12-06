@@ -14,6 +14,7 @@ from app.schemas.user import (
     UserStatusUpdate,
     UserUpdate,
     UserCreatedResponse,
+    UserApprovalAvailabilityUpdate,
 )
 from app.services.user_service import (
     create_user,
@@ -39,6 +40,7 @@ def to_user_response(user: User) -> UserResponse:
         email=user.email,
         is_active=user.is_active,
         must_change_password=user.must_change_password,
+        is_available_for_approvals=user.is_available_for_approvals,
         roles=[role.name for role in user.roles],
         primary_supervisor_id=(
             reporting.primary_supervisor_id
@@ -175,3 +177,40 @@ def update_user_status_endpoint(
     updated_user = get_user_by_id(db, updated_user.id)
 
     return to_user_response(updated_user)
+
+
+@router.patch(
+    "/{user_id}/approval-availability",
+    response_model=UserResponse,
+)
+def update_approval_availability(
+    user_id: uuid.UUID,
+    data: UserApprovalAvailabilityUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """
+    Permite al administrador habilitar o deshabilitar
+    la disponibilidad de un supervisor para aprobar solicitudes.
+    """
+
+    user = get_user_by_id(db, user_id)
+
+    roles = {role.name for role in user.roles}
+
+    if "SUPERVISOR" not in roles or "WAREHOUSE" in roles:
+        raise HTTPException(
+            status_code=400,
+            detail="El usuario seleccionado no es un supervisor válido",
+        )
+
+    user.is_available_for_approvals = (
+        data.is_available_for_approvals
+    )
+
+    db.commit()
+    db.refresh(user)
+
+    user = get_user_by_id(db, user.id)
+
+    return to_user_response(user)

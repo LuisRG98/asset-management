@@ -67,6 +67,13 @@ class User(Base):
         nullable=False,
     )
 
+    is_available_for_approvals: Mapped[bool] = mapped_column(
+    Boolean,
+    default=True,
+    server_default="true",
+    nullable=False,
+    )
+
     must_change_password: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
