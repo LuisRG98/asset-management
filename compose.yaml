@@ -1,0 +1,31 @@
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: asset_management_db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: asset_admin
+      POSTGRES_PASSWORD: local_dev_password
+      POSTGRES_DB: asset_management
+
+    ports:
+      - "127.0.0.1:5435:5432"
+
+    volumes:
+      - asset_management_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U asset_admin -d asset_management"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  asset_management_data:
