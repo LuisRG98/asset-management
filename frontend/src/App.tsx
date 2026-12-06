@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import AppLayout from "./components/AppLayout";
 import DashboardPage from "./pages/DashboardPage";
 import InventoryPage from "./pages/InventoryPage";
