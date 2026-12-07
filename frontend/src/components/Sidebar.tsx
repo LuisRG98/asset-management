@@ -1,5 +1,9 @@
 
-type Page = "dashboard" | "inventory" | "materials";
+type Page =
+  | "dashboard"
+  | "inventory"
+  | "materials"
+  | "requests";
 
 type SidebarProps = {
   page: Page;
@@ -43,6 +47,14 @@ export default function Sidebar({
         >
           <span className="nav-icon">▤</span>
           Materiales
+        </button>
+
+        <button
+          className={page === "requests" ? "nav-link active" : "nav-link"}
+          onClick={() => onNavigate("requests")}
+        >
+          <span className="nav-icon">▧</span>
+          Solicitudes
         </button>
 
         <button

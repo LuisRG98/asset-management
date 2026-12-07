@@ -34,9 +34,22 @@ export default function AppLayout({
           <div>
             <span className="topbar-label">Sistema empresarial</span>
           </div>
-          <div className="connection-status">
-            <span className="online-dot" />
-            Sistema conectado
+
+          <div className="topbar-actions">
+            <div className="connection-status">
+              <span className="online-dot" />
+              Sistema conectado
+            </div>
+
+            <button
+              type="button"
+              className="topbar-logout"
+              onClick={onLogout}
+              title="Cerrar sesión"
+            >
+              <span aria-hidden="true">↪</span>
+              Cerrar sesión
+            </button>
           </div>
         </header>
 

@@ -42,3 +42,56 @@ export type LoginResponse = {
 export type ApiError = {
   detail?: string;
 };
+
+
+export type RequestItemInput = {
+  material_id: string;
+  quantity_requested: number;
+  notes?: string | null;
+};
+
+export type MaterialRequestCreate = {
+  purpose: string;
+  items: RequestItemInput[];
+};
+
+export type RequestItem = {
+  id: string;
+  material_id: string;
+  material_code: string;
+  material_name: string;
+  unit: string;
+  quantity_requested: number;
+  quantity_approved: number | null;
+  quantity_delivered: number;
+  notes: string | null;
+};
+
+export type MaterialRequest = {
+  id: string;
+  requester_id: string;
+  requester_name: string;
+  primary_supervisor_id: string | null;
+  alternate_supervisor_id: string | null;
+  approved_by_id: string | null;
+  approved_by_name: string | null;
+  status: string;
+  purpose: string;
+  rejection_reason: string | null;
+  created_at: string;
+  approved_at: string | null;
+  items: RequestItem[];
+};
+
+export type RequestDecision = {
+  decision: "APPROVE" | "REJECT";
+  rejection_reason?: string;
+};
+
+export type MaterialDelivery = {
+  items: {
+    request_item_id: string;
+    quantity_delivered: number;
+  }[];
+  notes?: string;
+};

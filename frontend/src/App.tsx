@@ -5,11 +5,16 @@ import AppLayout from "./components/AppLayout";
 import DashboardPage from "./pages/DashboardPage";
 import InventoryPage from "./pages/InventoryPage";
 import MaterialsPage from "./pages/MaterialsPage";
+import RequestsPage from "./pages/RequestsPage";
 import { api } from "./services/api";
 import type { InventoryItem, Material, User } from "./types";
 import "./App.css";
 
-type Page = "dashboard" | "inventory" | "materials";
+type Page =
+  | "dashboard"
+  | "inventory"
+  | "materials"
+  | "requests";
 
 function Login({
   onLogin,
@@ -327,9 +332,31 @@ function App() {
 
     case "materials":
       content = (
-        <MaterialsPage materials={materials} loading={loading} />
+        <MaterialsPage
+          materials={materials}
+          loading={loading}
+          roles={user?.roles ?? []}
+          onMaterialCreated={async () => {
+            const [inventoryData, materialsData] = await Promise.all([
+              api.getInventory(),
+              api.getMaterials(),
+            ]);
+
+            setInventory(inventoryData);
+            setMaterials(materialsData);
+          }}
+        />
       );
       break;
+    
+    case "requests":
+    content = (
+        <RequestsPage
+        materials={materials}
+        roles={user?.roles ?? []}
+        />
+    );
+    break;
 
     default:
       content = (

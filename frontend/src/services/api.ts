@@ -4,6 +4,10 @@ import type {
   LoginResponse,
   Material,
   User,
+  MaterialDelivery,
+  MaterialRequest,
+  MaterialRequestCreate,
+  RequestDecision,
 } from "../types";
 
 const API_URL = (
@@ -91,4 +95,67 @@ export const api = {
       "/materials?is_active=true&skip=0&limit=100",
     );
   },
+
+  createMaterial(data: {
+    code: string;
+    name: string;
+    description: string | null;
+    unit: string;
+    initial_quantity: number;
+    min_quantity: number;
+  }) {
+    return request<Material>("/materials", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+
+  createMaterialRequest(data: MaterialRequestCreate) {
+    return request<MaterialRequest>("/material-requests", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  getMyRequests() {
+    return request<MaterialRequest[]>("/material-requests/mine");
+  },
+
+  getPendingApprovals() {
+    return request<MaterialRequest[]>(
+      "/material-requests/pending-approval",
+    );
+  },
+
+  decideMaterialRequest(
+    requestId: string,
+    data: RequestDecision,
+  ) {
+    return request<MaterialRequest>(
+      `/material-requests/${requestId}/decision`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      },
+    );
+  },
+
+  getWarehouseRequests() {
+    return request<MaterialRequest[]>("/material-requests/warehouse");
+  },
+
+  registerMaterialDelivery(
+    requestId: string,
+    data: MaterialDelivery,
+  ) {
+    return request<MaterialRequest>(
+      `/material-requests/${requestId}/deliveries`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+  },
+
 };

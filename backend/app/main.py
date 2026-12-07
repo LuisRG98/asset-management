@@ -11,6 +11,7 @@ from app.api.auth import router as auth_router
 from app.api.users import router as users_router
 from app.api.materials import router as materials_router
 from app.api.inventory import router as inventory_router
+from app.api.material_requests import router as material_requests_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -83,5 +84,10 @@ app.include_router(
 
 app.include_router(
     inventory_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    material_requests_router,
     prefix="/api/v1",
 )
