@@ -14,21 +14,21 @@ type Page = "dashboard" | "inventory" | "materials";
 function Login({
   onLogin,
 }: {
-  onLogin: (token: string, mustChangePassword: boolean) => void;
+  onLogin: (token: string) => void;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setLoading(true);
 
     try {
       const response = await api.login(email, password);
-      onLogin(response.access_token, response.must_change_password);
+      onLogin(response.access_token);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error de conexión");
     } finally {
@@ -80,6 +80,129 @@ function Login({
   );
 }
 
+function ChangePasswordPage({
+  onPasswordChanged,
+  onLogout,
+}: {
+  onPasswordChanged: () => Promise<void>;
+  onLogout: () => void;
+}) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+
+    if (newPassword.length < 12) {
+      setError("La nueva contraseña debe tener al menos 12 caracteres.");
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setError("Las contraseñas nuevas no coinciden.");
+      return;
+    }
+
+    if (currentPassword === newPassword) {
+      setError("La nueva contraseña debe ser diferente a la actual.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const response = await api.changePassword(
+        currentPassword,
+        newPassword,
+      );
+
+      setSuccess(response.message);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+
+      await onPasswordChanged();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo actualizar la contraseña.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="login-page">
+      <form className="login-card" onSubmit={submit}>
+        <div className="brand-icon login-brand">A</div>
+        <p className="eyebrow">SEGURIDAD DE LA CUENTA</p>
+        <h1>Cambia tu contraseña</h1>
+        <p className="page-subtitle">
+          Antes de continuar, debes establecer una contraseña personal.
+        </p>
+
+        <label htmlFor="current-password">Contraseña temporal actual</label>
+        <input
+          id="current-password"
+          type="password"
+          value={currentPassword}
+          onChange={(event) => setCurrentPassword(event.target.value)}
+          autoComplete="current-password"
+          required
+        />
+
+        <label htmlFor="new-password">Nueva contraseña</label>
+        <input
+          id="new-password"
+          type="password"
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+          autoComplete="new-password"
+          minLength={12}
+          maxLength={128}
+          required
+        />
+
+        <label htmlFor="confirm-password">Confirmar nueva contraseña</label>
+        <input
+          id="confirm-password"
+          type="password"
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          autoComplete="new-password"
+          minLength={12}
+          maxLength={128}
+          required
+        />
+
+        {error && <div className="error-banner">{error}</div>}
+        {success && <div className="info-banner">{success}</div>}
+
+        <button className="primary-button" disabled={loading}>
+          {loading ? "Actualizando..." : "Guardar nueva contraseña"}
+        </button>
+
+        <button
+          type="button"
+          className="logout-button"
+          onClick={onLogout}
+          style={{ color: "#64748b", marginTop: "12px" }}
+        >
+          Cerrar sesión
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function App() {
   const [token, setToken] = useState(
     sessionStorage.getItem("access_token"),
@@ -90,6 +213,7 @@ function App() {
   const [page, setPage] = useState<Page>("dashboard");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [mustChangePassword, setMustChangePassword] = useState(false);
 
   const logout = useCallback(() => {
     sessionStorage.removeItem("access_token");
@@ -97,6 +221,9 @@ function App() {
     setUser(null);
     setInventory([]);
     setMaterials([]);
+    setMustChangePassword(false);
+    setError("");
+    setPage("dashboard");
   }, []);
 
   const loadData = useCallback(async () => {
@@ -106,24 +233,32 @@ function App() {
     setError("");
 
     try {
-      const [userData, inventoryData, materialsData] = await Promise.all([
-        api.getMe(),
+      // Primero consultamos al usuario. Este endpoint permite
+      // consultar el estado incluso si debe cambiar su contraseña.
+      const userData = await api.getMe();
+      setUser(userData);
+
+      if (userData.must_change_password) {
+        setMustChangePassword(true);
+        setInventory([]);
+        setMaterials([]);
+        return;
+      }
+
+      setMustChangePassword(false);
+
+      const [inventoryData, materialsData] = await Promise.all([
         api.getInventory(),
         api.getMaterials(),
       ]);
 
-      if (userData.must_change_password) {
-        setError(
-          "Tu usuario requiere cambiar la contraseña. Esta pantalla se incorporará en el siguiente paso.",
-        );
-      }
-
-      setUser(userData);
       setInventory(inventoryData);
       setMaterials(materialsData);
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "No se pudo cargar la información.";
+        err instanceof Error
+          ? err.message
+          : "No se pudo cargar la información.";
 
       setError(message);
 
@@ -143,19 +278,42 @@ function App() {
     }
   }, [token, loadData]);
 
-  function handleLogin(accessToken: string, mustChangePassword: boolean) {
+  function handleLogin(accessToken: string) {
     sessionStorage.setItem("access_token", accessToken);
     setToken(accessToken);
+  }
 
-    if (mustChangePassword) {
-      setError(
-        "Tu cuenta requiere cambiar la contraseña antes de continuar. La pantalla de cambio de contraseña la agregaremos en el siguiente paso.",
-      );
-    }
+  async function handlePasswordChanged() {
+    // Consultar nuevamente el estado del usuario y cargar
+    // los módulos normales después del cambio de contraseña.
+    await loadData();
   }
 
   if (!token) {
     return <Login onLogin={handleLogin} />;
+  }
+
+  if (loading && !user) {
+    return (
+      <div className="login-page">
+        <div className="login-card">
+          <p>Verificando tu cuenta...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (mustChangePassword) {
+    return (
+      <ChangePasswordPage
+        onPasswordChanged={handlePasswordChanged}
+        onLogout={logout}
+      />
+    );
+  }
+
+  if (loading && !user) {
+    return <div className="login-page">Cargando...</div>;
   }
 
   let content;

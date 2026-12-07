@@ -72,6 +72,16 @@ export const api = {
     return request<User>("/auth/me");
   },
 
+  changePassword(currentPassword: string, newPassword: string) {
+  return request<{ message: string }>("/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  });
+},
+
   getInventory() {
     return request<InventoryItem[]>("/inventory");
   },
