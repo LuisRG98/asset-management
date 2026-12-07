@@ -6,7 +6,9 @@ import type {
   User,
 } from "../types";
 
-const API_URL = import.meta.env.VITE_API_URL;
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/v1"
+).replace(/\/+$/, "");
 
 async function request<T>(
   endpoint: string,
@@ -14,29 +16,42 @@ async function request<T>(
 ): Promise<T> {
   const token = sessionStorage.getItem("access_token");
 
-  const response = await fetch(`${API_URL}${endpoint}`, {
-    ...options,
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
+  let response: Response;
+
+  try {
+    response = await fetch(`${API_URL}${endpoint}`, {
+      ...options,
+      headers: {
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new Error(
+      `No se pudo conectar con el servidor (${API_URL}). Verifica que FastAPI esté ejecutándose.`,
+    );
+  }
 
   if (!response.ok) {
-    let message = `Error ${response.status}`;
+    let message = `Error HTTP ${response.status}`;
 
     try {
       const data = await response.json();
+
       message =
         typeof data.detail === "string"
           ? data.detail
           : JSON.stringify(data.detail ?? data);
     } catch {
-      // La respuesta no tenía JSON.
+      // La respuesta no contiene JSON.
     }
 
     throw new Error(message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return response.json() as Promise<T>;
@@ -46,7 +61,10 @@ export const api = {
   login(email: string, password: string) {
     return request<LoginResponse>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password,
+      }),
     });
   },
 
@@ -59,6 +77,8 @@ export const api = {
   },
 
   getMaterials() {
-    return request<Material[]>("/materials?is_active=true&limit=100");
+    return request<Material[]>(
+      "/materials?is_active=true&skip=0&limit=100",
+    );
   },
 };
