@@ -16,6 +16,12 @@ export default function Sidebar({
   roles,
   onLogout,
 }: SidebarProps) {
+  const isAdmin = roles.includes("ADMIN");
+
+  function navClass(target: Page) {
+    return page === target ? "nav-link active" : "nav-link";
+  }
+
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -30,7 +36,7 @@ export default function Sidebar({
 
       <nav className="navigation">
         <button
-          className={page === "dashboard" ? "nav-link active" : "nav-link"}
+          className={navClass("dashboard")}
           onClick={() => onNavigate("dashboard")}
         >
           <span className="nav-icon">▦</span>
@@ -38,7 +44,7 @@ export default function Sidebar({
         </button>
 
         <button
-          className={page === "materials" ? "nav-link active" : "nav-link"}
+          className={navClass("materials")}
           onClick={() => onNavigate("materials")}
         >
           <span className="nav-icon">▤</span>
@@ -46,7 +52,7 @@ export default function Sidebar({
         </button>
 
         <button
-          className={page === "requests" ? "nav-link active" : "nav-link"}
+          className={navClass("requests")}
           onClick={() => onNavigate("requests")}
         >
           <span className="nav-icon">▧</span>
@@ -54,12 +60,28 @@ export default function Sidebar({
         </button>
 
         <button
-          className={page === "inventory" ? "nav-link active" : "nav-link"}
+          className={navClass("inventory")}
           onClick={() => onNavigate("inventory")}
         >
           <span className="nav-icon">▣</span>
           Inventario
         </button>
+
+        {isAdmin && (
+          <>
+            <div className="sidebar-section-label user-nav-label">
+              ADMINISTRACIÓN
+            </div>
+
+            <button
+              className={navClass("users")}
+              onClick={() => onNavigate("users")}
+            >
+              <span className="nav-icon">♙</span>
+              Usuarios
+            </button>
+          </>
+        )}
       </nav>
 
       <div className="sidebar-footer">

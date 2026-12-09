@@ -1,18 +1,23 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+
 import AppLayout from "./components/AppLayout";
 import DashboardPage from "./pages/DashboardPage";
 import InventoryPage from "./pages/InventoryPage";
 import MaterialsPage from "./pages/MaterialsPage";
 import RequestsPage from "./pages/RequestsPage";
+import UsersPage from "./pages/UsersPage";
+
 import { api } from "./services/api";
+
 import type {
   InventoryItem,
   Material,
   User,
   Page,
 } from "./types";
+
 import "./App.css";
 
 function Login({
@@ -34,7 +39,9 @@ function Login({
       const response = await api.login(email, password);
       onLogin(response.access_token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error de conexión");
+      setError(
+        err instanceof Error ? err.message : "Error de conexión",
+      );
     } finally {
       setLoading(false);
     }
@@ -153,7 +160,9 @@ function ChangePasswordPage({
           Antes de continuar, debes establecer una contraseña personal.
         </p>
 
-        <label htmlFor="current-password">Contraseña temporal actual</label>
+        <label htmlFor="current-password">
+          Contraseña temporal actual
+        </label>
         <input
           id="current-password"
           type="password"
@@ -175,7 +184,9 @@ function ChangePasswordPage({
           required
         />
 
-        <label htmlFor="confirm-password">Confirmar nueva contraseña</label>
+        <label htmlFor="confirm-password">
+          Confirmar nueva contraseña
+        </label>
         <input
           id="confirm-password"
           type="password"
@@ -211,16 +222,19 @@ function App() {
   const [token, setToken] = useState(
     sessionStorage.getItem("access_token"),
   );
+
   const [user, setUser] = useState<User | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [page, setPage] = useState<Page>("dashboard");
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [mustChangePassword, setMustChangePassword] = useState(false);
 
   const logout = useCallback(() => {
     sessionStorage.removeItem("access_token");
+
     setToken(null);
     setUser(null);
     setInventory([]);
@@ -237,8 +251,6 @@ function App() {
     setError("");
 
     try {
-      // Primero consultamos al usuario. Este endpoint permite
-      // consultar el estado incluso si debe cambiar su contraseña.
       const userData = await api.getMe();
       setUser(userData);
 
@@ -288,8 +300,6 @@ function App() {
   }
 
   async function handlePasswordChanged() {
-    // Consultar nuevamente el estado del usuario y cargar
-    // los módulos normales después del cambio de contraseña.
     await loadData();
   }
 
@@ -316,16 +326,18 @@ function App() {
     );
   }
 
-  if (loading && !user) {
-    return <div className="login-page">Cargando...</div>;
-  }
+  const roles = user?.roles ?? [];
+  const isAdmin = roles.includes("ADMIN");
 
   let content;
 
   switch (page) {
     case "inventory":
       content = (
-        <InventoryPage inventory={inventory} loading={loading} />
+        <InventoryPage
+          inventory={inventory}
+          loading={loading}
+        />
       );
       break;
 
@@ -334,12 +346,13 @@ function App() {
         <MaterialsPage
           materials={materials}
           loading={loading}
-          roles={user?.roles ?? []}
+          roles={roles}
           onMaterialCreated={async () => {
-            const [inventoryData, materialsData] = await Promise.all([
-              api.getInventory(),
-              api.getMaterials(),
-            ]);
+            const [inventoryData, materialsData] =
+              await Promise.all([
+                api.getInventory(),
+                api.getMaterials(),
+              ]);
 
             setInventory(inventoryData);
             setMaterials(materialsData);
@@ -347,15 +360,25 @@ function App() {
         />
       );
       break;
-    
+
     case "requests":
-    content = (
+      content = (
         <RequestsPage
-        materials={materials}
-        roles={user?.roles ?? []}
+          materials={materials}
+          roles={roles}
         />
-    );
-    break;
+      );
+      break;
+
+    case "users":
+      content = isAdmin
+        ? <UsersPage />
+        : (
+          <div className="error-banner">
+            No tienes permisos para administrar usuarios.
+          </div>
+        );
+      break;
 
     default:
       content = (
@@ -373,13 +396,15 @@ function App() {
       page={page}
       onNavigate={setPage}
       userName={user?.full_name ?? "Usuario"}
-      roles={user?.roles ?? []}
+      roles={roles}
       onLogout={logout}
     >
       {error && (
         <div className="error-banner page-error">
           {error}
-          <button onClick={() => void loadData()}>Reintentar</button>
+          <button onClick={() => void loadData()}>
+            Reintentar
+          </button>
         </div>
       )}
 

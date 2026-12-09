@@ -4,6 +4,9 @@ import type {
   LoginResponse,
   Material,
   User,
+  UserCreated,
+  UserCreatePayload,
+  UserUpdatePayload,
   MaterialDelivery,
   MaterialRequest,
   MaterialRequestCreate,
@@ -26,7 +29,9 @@ async function request<T>(
     response = await fetch(`${API_URL}${endpoint}`, {
       ...options,
       headers: {
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.body
+          ? { "Content-Type": "application/json" }
+          : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...options.headers,
       },
@@ -62,6 +67,10 @@ async function request<T>(
 }
 
 export const api = {
+  // --------------------------------------------------
+  // AUTENTICACIÓN
+  // --------------------------------------------------
+
   login(email: string, password: string) {
     return request<LoginResponse>("/auth/login", {
       method: "POST",
@@ -77,18 +86,26 @@ export const api = {
   },
 
   changePassword(currentPassword: string, newPassword: string) {
-  return request<{ message: string }>("/auth/change-password", {
-    method: "POST",
-    body: JSON.stringify({
-      current_password: currentPassword,
-      new_password: newPassword,
-    }),
-  });
-},
+    return request<{ message: string }>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+  },
+
+  // --------------------------------------------------
+  // INVENTARIO
+  // --------------------------------------------------
 
   getInventory() {
     return request<InventoryItem[]>("/inventory");
   },
+
+  // --------------------------------------------------
+  // MATERIALES
+  // --------------------------------------------------
 
   getMaterials() {
     return request<Material[]>(
@@ -110,6 +127,85 @@ export const api = {
     });
   },
 
+  // --------------------------------------------------
+  // USUARIOS
+  // --------------------------------------------------
+
+  getUsers(params?: {
+    search?: string;
+    role?: string;
+    active?: boolean;
+    limit?: number;
+    offset?: number;
+  }) {
+    const query = new URLSearchParams();
+
+    if (params?.search) query.set("search", params.search);
+    if (params?.role) query.set("role", params.role);
+
+    if (params?.active !== undefined) {
+      query.set("active", String(params.active));
+    }
+
+    query.set("limit", String(params?.limit ?? 100));
+    query.set("offset", String(params?.offset ?? 0));
+
+    return request<User[]>(`/users?${query.toString()}`);
+  },
+
+  getUser(userId: string) {
+    return request<User>(`/users/${userId}`);
+  },
+
+  getSupervisors() {
+    return request<User[]>("/users/supervisors");
+  },
+
+  getSecretaries() {
+    return request<User[]>("/users/secretaries");
+  },
+
+  createUser(data: UserCreatePayload) {
+    return request<UserCreated>("/users", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateUser(userId: string, data: UserUpdatePayload) {
+    return request<User>(`/users/${userId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateUserStatus(userId: string, isActive: boolean) {
+    return request<User>(`/users/${userId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        is_active: isActive,
+      }),
+    });
+  },
+
+  updateApprovalAvailability(
+    userId: string,
+    isAvailable: boolean,
+  ) {
+    return request<User>(
+      `/users/${userId}/approval-availability`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          is_available_for_approvals: isAvailable,
+        }),
+      },
+    );
+  },
+
+  // --------------------------------------------------
+  // SOLICITUDES DE MATERIALES
+  // --------------------------------------------------
 
   createMaterialRequest(data: MaterialRequestCreate) {
     return request<MaterialRequest>("/material-requests", {
@@ -157,5 +253,4 @@ export const api = {
       },
     );
   },
-
 };

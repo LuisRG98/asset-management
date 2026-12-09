@@ -279,18 +279,13 @@ def update_user(
     values = data.model_dump(exclude_unset=True)
 
     roles_data = values.pop("roles", None)
+ 
+    primary_provided = "primary_supervisor_id" in values
+    primary_id = values.pop("primary_supervisor_id", None)
 
-    primary_id = values.pop(
-        "primary_supervisor_id",
-        None,
-    )
+    alternate_provided = "alternate_supervisor_id" in values
+    alternate_id = values.pop("alternate_supervisor_id", None)
 
-    alternate_id = values.pop(
-        "alternate_supervisor_id",
-        None,
-    )
-
-    # Diferenciamos entre campo omitido y campo enviado como null.
     secretary_provided = "secretary_id" in values
     secretary_id = values.pop("secretary_id", None)
 
@@ -300,49 +295,32 @@ def update_user(
     if roles_data is not None:
         user.roles = validate_roles(db, roles_data)
 
-    if primary_id is not None:
-        validate_supervisor(
-            db,
-            primary_id,
-            user.id,
-        )
+    if primary_provided and primary_id is not None:
+        validate_supervisor(db, primary_id, user.id)
 
-    if alternate_id is not None:
-        validate_supervisor(
-            db,
-            alternate_id,
-            user.id,
-        )
+    if alternate_provided and alternate_id is not None:
+        validate_supervisor(db, alternate_id, user.id)
 
     if secretary_provided and secretary_id is not None:
-        validate_secretary(
-            db,
-            secretary_id,
-            user.id,
-        )
+        validate_secretary(db, secretary_id, user.id)
 
-    if (
-        primary_id is not None
-        or alternate_id is not None
-        or secretary_provided
-    ):
+    if primary_provided or alternate_provided or secretary_provided:
         reporting = user.reporting
 
         if reporting is None:
-            reporting = UserReporting(
-                user_id=user.id,
-            )
+            reporting = UserReporting(user_id=user.id)
             db.add(reporting)
             user.reporting = reporting
 
-        if primary_id is not None:
+        if primary_provided:
             reporting.primary_supervisor_id = primary_id
 
-        if alternate_id is not None:
+        if alternate_provided:
             reporting.alternate_supervisor_id = alternate_id
 
         if secretary_provided:
             reporting.secretary_id = secretary_id
+
 
     try:
         db.commit()

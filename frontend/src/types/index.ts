@@ -5,8 +5,29 @@ export type User = {
   email: string;
   is_active: boolean;
   must_change_password: boolean;
+  is_available_for_approvals?: boolean;
   roles: string[];
+  primary_supervisor_id?: string | null;
+  alternate_supervisor_id?: string | null;
+  secretary_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
 };
+
+export type UserCreated = User & {
+  temporary_password: string;
+};
+
+export type UserCreatePayload = {
+  full_name: string;
+  email: string;
+  roles: string[];
+  primary_supervisor_id: string | null;
+  alternate_supervisor_id: string | null;
+  secretary_id: string | null;
+};
+
+export type UserUpdatePayload = Partial<UserCreatePayload>;
 
 export type InventoryItem = {
   material_id: string;
@@ -42,7 +63,6 @@ export type LoginResponse = {
 export type ApiError = {
   detail?: string;
 };
-
 
 export type RequestItemInput = {
   material_id: string;
@@ -100,4 +120,5 @@ export type Page =
   | "dashboard"
   | "inventory"
   | "materials"
-  | "requests";
+  | "requests"
+  | "users";
