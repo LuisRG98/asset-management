@@ -1355,3 +1355,66 @@ tbody tr:hover {
     width: 100%;
   }
 }
+
+
+/* =========================================
+   CONSOLIDACIONES Y FLUJO DE APROBACIONES
+========================================= */
+
+.consolidation-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #26334b;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.consolidation-select input {
+  width: 16px;
+  height: 16px;
+  accent-color: #5278f5;
+}
+
+.consolidation-purpose {
+  margin-top: 22px;
+}
+
+.consolidated-request-group {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid #e9edf4;
+  border-radius: 10px;
+  background: #fafbfe;
+}
+
+.consolidated-request-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: #26334b;
+  font-size: 12px;
+}
+
+.consolidated-request-heading span {
+  color: #929caf;
+  font-size: 10px;
+}
+
+.consolidated-request-group .table-wrapper {
+  background: white;
+  border-radius: 8px;
+}
+
+.consolidated-request-group th {
+  background: #edf2ff;
+}
+
+@media (max-width: 650px) {
+  .consolidated-request-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

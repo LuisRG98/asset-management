@@ -10,7 +10,9 @@ import type {
   MaterialDelivery,
   MaterialRequest,
   MaterialRequestCreate,
-  RequestDecision,
+  ConsolidatedRequest,
+  ConsolidatedRequestCreate,
+  ConsolidatedRequestDecision,
 } from "../types";
 
 const API_URL = (
@@ -66,14 +68,12 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
-
 async function downloadPdf(
   endpoint: string,
   dateFrom?: string,
   dateTo?: string,
 ): Promise<void> {
   const token = sessionStorage.getItem("access_token");
-
   const query = new URLSearchParams();
 
   if (dateFrom) query.set("date_from", dateFrom);
@@ -124,14 +124,13 @@ async function downloadPdf(
   link.click();
   link.remove();
 
-  URL.revokeObjectURL(objectUrl);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(objectUrl);
+  }, 1000);
 }
 
-
 export const api = {
-  // --------------------------------------------------
   // AUTENTICACIÓN
-  // --------------------------------------------------
 
   login(email: string, password: string) {
     return request<LoginResponse>("/auth/login", {
@@ -157,17 +156,13 @@ export const api = {
     });
   },
 
-  // --------------------------------------------------
   // INVENTARIO
-  // --------------------------------------------------
 
   getInventory() {
     return request<InventoryItem[]>("/inventory");
   },
 
-  // --------------------------------------------------
   // MATERIALES
-  // --------------------------------------------------
 
   getMaterials() {
     return request<Material[]>(
@@ -189,9 +184,7 @@ export const api = {
     });
   },
 
-  // --------------------------------------------------
   // USUARIOS
-  // --------------------------------------------------
 
   getUsers(params?: {
     search?: string;
@@ -265,9 +258,7 @@ export const api = {
     );
   },
 
-  // --------------------------------------------------
-  // SOLICITUDES DE MATERIALES
-  // --------------------------------------------------
+  // SOLICITUDES INDIVIDUALES
 
   createMaterialRequest(data: MaterialRequestCreate) {
     return request<MaterialRequest>("/material-requests", {
@@ -278,25 +269,6 @@ export const api = {
 
   getMyRequests() {
     return request<MaterialRequest[]>("/material-requests/mine");
-  },
-
-  getPendingApprovals() {
-    return request<MaterialRequest[]>(
-      "/material-requests/pending-approval",
-    );
-  },
-
-  decideMaterialRequest(
-    requestId: string,
-    data: RequestDecision,
-  ) {
-    return request<MaterialRequest>(
-      `/material-requests/${requestId}/decision`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(data),
-      },
-    );
   },
 
   getWarehouseRequests() {
@@ -316,10 +288,43 @@ export const api = {
     );
   },
 
+  // SECRETARÍA
 
-  // --------------------------------------------------
+  getSecretaryInbox() {
+    return request<MaterialRequest[]>(
+      "/consolidations/secretary/inbox",
+    );
+  },
+
+  createConsolidation(data: ConsolidatedRequestCreate) {
+    return request<ConsolidatedRequest>("/consolidations", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  // SUPERVISIÓN
+
+  getPendingConsolidations() {
+    return request<ConsolidatedRequest[]>(
+      "/consolidations/supervisor/pending",
+    );
+  },
+
+  decideConsolidation(
+    consolidationId: string,
+    data: ConsolidatedRequestDecision,
+  ) {
+    return request<ConsolidatedRequest>(
+      `/consolidations/${consolidationId}/decision`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      },
+    );
+  },
+
   // REPORTES PDF
-  // --------------------------------------------------
 
   downloadReport(
     endpoint: string,
@@ -328,5 +333,4 @@ export const api = {
   ) {
     return downloadPdf(endpoint, dateFrom, dateTo);
   },
-
 };

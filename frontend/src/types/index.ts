@@ -116,6 +116,54 @@ export type MaterialDelivery = {
   notes?: string;
 };
 
+export type ConsolidatedRequestItem = {
+  request_item_id: string;
+  material_id: string;
+  material_code: string;
+  material_name: string;
+  unit: string;
+  quantity_requested: number;
+  quantity_approved: number | null;
+  quantity_delivered: number;
+  notes: string | null;
+};
+
+export type ConsolidatedRequestGroup = {
+  request_id: string;
+  requester_id: string;
+  requester_name: string;
+  purpose: string;
+  created_at: string;
+  items: ConsolidatedRequestItem[];
+};
+
+export type ConsolidatedRequest = {
+  id: string;
+  secretary_id: string;
+  secretary_name: string | null;
+  primary_supervisor_id: string | null;
+  alternate_supervisor_id: string | null;
+  approved_by_id: string | null;
+  approved_by_name: string | null;
+  status: string;
+  purpose: string;
+  rejection_reason: string | null;
+  correction_reason: string | null;
+  created_at: string;
+  approved_at: string | null;
+  requests: ConsolidatedRequestGroup[];
+};
+
+export type ConsolidatedRequestCreate = {
+  request_ids: string[];
+  purpose: string;
+};
+
+export type ConsolidatedRequestDecision = {
+  decision: "APPROVE" | "REJECT";
+  rejection_reason?: string;
+};
+
 export type Page =
   | "dashboard"
   | "inventory"

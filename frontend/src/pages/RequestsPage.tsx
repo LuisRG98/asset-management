@@ -1,26 +1,26 @@
 
 import { useCallback, useEffect, useState } from "react";
-import type {
-  FormEvent,
-} from "react";
+import type { FormEvent } from "react";
 
 import { api } from "../services/api";
+
 import type {
   Material,
   MaterialDelivery,
   MaterialRequest,
+  ConsolidatedRequest,
   RequestItemInput,
 } from "../types";
+
+type Props = {
+  materials: Material[];
+  roles: string[];
+};
 
 type DraftItem = {
   material_id: string;
   quantity_requested: string;
   notes: string;
-};
-
-type Props = {
-  materials: Material[];
-  roles: string[];
 };
 
 function formatDate(value: string) {
@@ -32,7 +32,11 @@ function formatDate(value: string) {
 
 function statusLabel(status: string) {
   const labels: Record<string, string> = {
-    PENDING_APPROVAL: "Pendiente de aprobación",
+    PENDING_SECRETARY: "Pendiente de Secretaría",
+    IN_CONSOLIDATION: "En consolidación",
+    CONSOLIDATED: "Consolidada",
+    CORRECTION_REQUESTED: "Requiere corrección",
+    PENDING_APPROVAL: "Pendiente de supervisión",
     APPROVED: "Aprobada",
     REJECTED: "Rechazada",
     PARTIALLY_DELIVERED: "Entrega parcial",
@@ -48,7 +52,7 @@ function statusClass(status: string) {
     return "warning";
   }
 
-  if (status === "DELIVERED") {
+  if (status === "DELIVERED" || status === "APPROVED") {
     return "success";
   }
 
@@ -56,6 +60,9 @@ function statusClass(status: string) {
 }
 
 export default function RequestsPage({ materials, roles }: Props) {
+  const isSecretary =
+    roles.includes("SECRETARY") && !roles.includes("WAREHOUSE");
+
   const isSupervisor =
     roles.includes("SUPERVISOR") && !roles.includes("WAREHOUSE");
 
@@ -63,8 +70,13 @@ export default function RequestsPage({ materials, roles }: Props) {
     roles.includes("WAREHOUSE") || roles.includes("ADMIN");
 
   const [myRequests, setMyRequests] = useState<MaterialRequest[]>([]);
-  const [pendingRequests, setPendingRequests] = useState<MaterialRequest[]>([]);
-  const [warehouseRequests, setWarehouseRequests] = useState<MaterialRequest[]>([]);
+  const [secretaryInbox, setSecretaryInbox] = useState<MaterialRequest[]>([]);
+  const [pendingConsolidations, setPendingConsolidations] = useState<
+    ConsolidatedRequest[]
+  >([]);
+  const [warehouseRequests, setWarehouseRequests] = useState<
+    MaterialRequest[]
+  >([]);
 
   const [purpose, setPurpose] = useState("");
   const [draftItems, setDraftItems] = useState<DraftItem[]>([
@@ -75,15 +87,18 @@ export default function RequestsPage({ materials, roles }: Props) {
     },
   ]);
 
+  const [selectedRequests, setSelectedRequests] = useState<string[]>([]);
+  const [consolidationPurpose, setConsolidationPurpose] = useState("");
+
+  const [rejectionReasons, setRejectionReasons] = useState<
+    Record<string, string>
+  >({});
+
   const [deliveryQuantities, setDeliveryQuantities] = useState<
     Record<string, string>
   >({});
 
   const [deliveryNotes, setDeliveryNotes] = useState<
-    Record<string, string>
-  >({});
-
-  const [rejectionReasons, setRejectionReasons] = useState<
     Record<string, string>
   >({});
 
@@ -97,10 +112,18 @@ export default function RequestsPage({ materials, roles }: Props) {
     setError("");
 
     try {
-      const [mine, approvals, warehouse] = await Promise.all([
+      const [
+        mine,
+        secretaryRequests,
+        supervisorRequests,
+        warehouse,
+      ] = await Promise.all([
         api.getMyRequests(),
+        isSecretary
+          ? api.getSecretaryInbox()
+          : Promise.resolve([]),
         isSupervisor
-          ? api.getPendingApprovals()
+          ? api.getPendingConsolidations()
           : Promise.resolve([]),
         isWarehouse
           ? api.getWarehouseRequests()
@@ -108,7 +131,8 @@ export default function RequestsPage({ materials, roles }: Props) {
       ]);
 
       setMyRequests(mine);
-      setPendingRequests(approvals);
+      setSecretaryInbox(secretaryRequests);
+      setPendingConsolidations(supervisorRequests);
       setWarehouseRequests(warehouse);
     } catch (err) {
       setError(
@@ -119,7 +143,7 @@ export default function RequestsPage({ materials, roles }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [isSupervisor, isWarehouse]);
+  }, [isSecretary, isSupervisor, isWarehouse]);
 
   useEffect(() => {
     void loadRequests();
@@ -161,6 +185,11 @@ export default function RequestsPage({ materials, roles }: Props) {
     setError("");
     setSuccess("");
 
+    if (purpose.trim().length < 5) {
+      setError("Explica el motivo de la solicitud.");
+      return;
+    }
+
     const invalidItem = draftItems.some(
       (item) =>
         !item.material_id ||
@@ -169,7 +198,9 @@ export default function RequestsPage({ materials, roles }: Props) {
     );
 
     if (invalidItem) {
-      setError("Selecciona un material e indica una cantidad válida en cada fila.");
+      setError(
+        "Selecciona un material e indica una cantidad válida en cada fila.",
+      );
       return;
     }
 
@@ -177,11 +208,6 @@ export default function RequestsPage({ materials, roles }: Props) {
 
     if (new Set(materialIds).size !== materialIds.length) {
       setError("No puedes agregar el mismo material más de una vez.");
-      return;
-    }
-
-    if (purpose.trim().length < 5) {
-      setError("Explica el motivo de la solicitud.");
       return;
     }
 
@@ -208,7 +234,10 @@ export default function RequestsPage({ materials, roles }: Props) {
         },
       ]);
 
-      setSuccess("La solicitud fue creada correctamente.");
+      setSuccess(
+        "Solicitud enviada a Secretaría. Todavía no ha sido enviada a Supervisión ni a Almacenes.",
+      );
+
       await loadRequests();
     } catch (err) {
       setError(
@@ -221,51 +250,96 @@ export default function RequestsPage({ materials, roles }: Props) {
     }
   }
 
-  async function approveRequest(requestId: string) {
+  function toggleSelectedRequest(requestId: string) {
+    setSelectedRequests((current) =>
+      current.includes(requestId)
+        ? current.filter((id) => id !== requestId)
+        : [...current, requestId],
+    );
+  }
+
+  async function submitConsolidation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setError("");
     setSuccess("");
 
+    if (selectedRequests.length === 0) {
+      setError("Selecciona al menos una solicitud para consolidar.");
+      return;
+    }
+
+    if (consolidationPurpose.trim().length < 5) {
+      setError("Describe el motivo de esta consolidación.");
+      return;
+    }
+
+    setSubmitting(true);
+
     try {
-      await api.decideMaterialRequest(requestId, {
-        decision: "APPROVE",
+      await api.createConsolidation({
+        request_ids: selectedRequests,
+        purpose: consolidationPurpose.trim(),
       });
 
-      setSuccess("La solicitud fue aprobada.");
+      setSelectedRequests([]);
+      setConsolidationPurpose("");
+
+      setSuccess(
+        "Consolidación creada y enviada al supervisor correspondiente.",
+      );
+
       await loadRequests();
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : "No se pudo aprobar la solicitud.",
+          : "No se pudo crear la consolidación.",
       );
+    } finally {
+      setSubmitting(false);
     }
   }
 
-  async function rejectRequest(requestId: string) {
-    const reason = rejectionReasons[requestId]?.trim();
+  async function decideConsolidation(
+    consolidation: ConsolidatedRequest,
+    decision: "APPROVE" | "REJECT",
+  ) {
+    const reason = rejectionReasons[consolidation.id]?.trim();
 
-    if (!reason || reason.length < 3) {
-      setError("Debes escribir el motivo del rechazo.");
+    if (decision === "REJECT" && (!reason || reason.length < 3)) {
+      setError("Debes indicar el motivo del rechazo.");
       return;
     }
 
     setError("");
     setSuccess("");
+    setSubmitting(true);
 
     try {
-      await api.decideMaterialRequest(requestId, {
-        decision: "REJECT",
-        rejection_reason: reason,
-      });
+      await api.decideConsolidation(
+        consolidation.id,
+        {
+          decision,
+          rejection_reason:
+            decision === "REJECT" ? reason : undefined,
+        },
+      );
 
-      setSuccess("La solicitud fue rechazada.");
+      setSuccess(
+        decision === "APPROVE"
+          ? "Consolidación aprobada. Las solicitudes ya pueden aparecer en Almacenes."
+          : "Consolidación rechazada. Se registró el motivo del rechazo.",
+      );
+
       await loadRequests();
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : "No se pudo rechazar la solicitud.",
+          : "No se pudo procesar la consolidación.",
       );
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -303,7 +377,10 @@ export default function RequestsPage({ materials, roles }: Props) {
         [request.id]: "",
       }));
 
-      setSuccess("La entrega fue registrada y el inventario actualizado.");
+      setSuccess(
+        "Entrega registrada correctamente y el inventario fue actualizado.",
+      );
+
       await loadRequests();
     } catch (err) {
       setError(
@@ -323,8 +400,7 @@ export default function RequestsPage({ materials, roles }: Props) {
           <p className="eyebrow">GESTIÓN DE MATERIALES</p>
           <h1>Solicitudes</h1>
           <p className="page-subtitle">
-            Crea solicitudes, consulta su estado y gestiona las aprobaciones
-            o entregas que correspondan a tu rol.
+            Solicitudes individuales, consolidaciones, aprobaciones y entregas.
           </p>
         </div>
 
@@ -341,11 +417,15 @@ export default function RequestsPage({ materials, roles }: Props) {
       {error && <div className="error-banner">{error}</div>}
       {success && <div className="info-banner">{success}</div>}
 
+      {/* CREAR SOLICITUD INDIVIDUAL */}
+
       <section className="content-card request-section">
         <div className="section-heading">
           <div>
             <h2>Nueva solicitud</h2>
-            <p>Agrega uno o varios materiales al mismo pedido.</p>
+            <p>
+              Tu solicitud será enviada primero a Secretaría.
+            </p>
           </div>
         </div>
 
@@ -464,7 +544,7 @@ export default function RequestsPage({ materials, roles }: Props) {
               className="primary-action-button"
               disabled={submitting || materials.length === 0}
             >
-              {submitting ? "Enviando..." : "Enviar solicitud"}
+              {submitting ? "Enviando..." : "Enviar a Secretaría"}
             </button>
           </div>
 
@@ -476,11 +556,13 @@ export default function RequestsPage({ materials, roles }: Props) {
         </form>
       </section>
 
+      {/* HISTORIAL PERSONAL */}
+
       <section className="content-card request-section">
         <div className="section-heading">
           <div>
             <h2>Mis solicitudes</h2>
-            <p>Historial de solicitudes que has creado.</p>
+            <p>Consulta el estado de las solicitudes que has creado.</p>
           </div>
           <span className="count-badge">{myRequests.length}</span>
         </div>
@@ -525,7 +607,9 @@ export default function RequestsPage({ materials, roles }: Props) {
                         <tr key={item.id}>
                           <td>
                             <strong>{item.material_name}</strong>
-                            <div className="field-help">{item.material_code}</div>
+                            <div className="field-help">
+                              {item.material_code}
+                            </div>
                           </td>
                           <td>{item.quantity_requested} {item.unit}</td>
                           <td>
@@ -555,60 +639,212 @@ export default function RequestsPage({ materials, roles }: Props) {
         )}
       </section>
 
+      {/* BANDEJA DE SECRETARÍA */}
+
+      {isSecretary && (
+        <section className="content-card request-section">
+          <div className="section-heading">
+            <div>
+              <h2>Bandeja de Secretaría</h2>
+              <p>
+                Selecciona solicitudes de los usuarios asignados a tu Secretaría.
+              </p>
+            </div>
+            <span className="count-badge">{secretaryInbox.length}</span>
+          </div>
+
+          {secretaryInbox.length === 0 ? (
+            <div className="empty-state">
+              <h3>No hay solicitudes pendientes</h3>
+              <p>
+                Las nuevas solicitudes asignadas a tu Secretaría aparecerán aquí.
+              </p>
+            </div>
+          ) : (
+            <>
+              <form onSubmit={submitConsolidation}>
+                <div className="request-list">
+                  {secretaryInbox.map((request) => (
+                    <article className="request-card" key={request.id}>
+                      <div className="request-card-header">
+                        <div>
+                          <label className="consolidation-select">
+                            <input
+                              type="checkbox"
+                              checked={selectedRequests.includes(request.id)}
+                              onChange={() =>
+                                toggleSelectedRequest(request.id)
+                              }
+                            />
+                            <strong>{request.requester_name}</strong>
+                          </label>
+                          <p>
+                            Solicitud #{request.id.slice(0, 8).toUpperCase()}
+                            {" · "}
+                            {formatDate(request.created_at)}
+                          </p>
+                        </div>
+                        <span className="status-pill neutral">
+                          Pendiente
+                        </span>
+                      </div>
+
+                      <p className="request-purpose">{request.purpose}</p>
+
+                      <ul className="request-material-list">
+                        {request.items.map((item) => (
+                          <li key={item.id}>
+                            <span>
+                              {item.material_name} ({item.material_code})
+                            </span>
+                            <strong>
+                              {item.quantity_requested} {item.unit}
+                            </strong>
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  ))}
+                </div>
+
+                <div className="request-field consolidation-purpose">
+                  <label htmlFor="consolidation-purpose">
+                    Motivo o referencia de la consolidación
+                  </label>
+                  <textarea
+                    id="consolidation-purpose"
+                    className="request-textarea"
+                    value={consolidationPurpose}
+                    onChange={(event) =>
+                      setConsolidationPurpose(event.target.value)
+                    }
+                    placeholder="Ej. Consolidación de requerimientos de diciembre..."
+                    minLength={5}
+                    maxLength={2000}
+                    required
+                  />
+                </div>
+
+                <div className="request-form-actions">
+                  <span className="field-help">
+                    {selectedRequests.length} solicitud(es) seleccionada(s)
+                  </span>
+
+                  <button
+                    type="submit"
+                    className="primary-action-button"
+                    disabled={submitting || selectedRequests.length === 0}
+                  >
+                    {submitting
+                      ? "Enviando..."
+                      : "Crear y enviar consolidación"}
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* BANDEJA DE SUPERVISIÓN */}
+
       {isSupervisor && (
         <section className="content-card request-section">
           <div className="section-heading">
             <div>
-              <h2>Pendientes de aprobación</h2>
-              <p>Solicitudes que puedes revisar como supervisor.</p>
+              <h2>Consolidaciones pendientes de aprobación</h2>
+              <p>
+                Solo se muestran consolidaciones de las Secretarías que tienes asignadas.
+              </p>
             </div>
-            <span className="count-badge">{pendingRequests.length}</span>
+            <span className="count-badge">
+              {pendingConsolidations.length}
+            </span>
           </div>
 
-          {pendingRequests.length === 0 ? (
+          {pendingConsolidations.length === 0 ? (
             <div className="empty-state">
-              <h3>No tienes solicitudes pendientes</h3>
-              <p>Las solicitudes asignadas aparecerán aquí.</p>
+              <h3>No tienes consolidaciones pendientes</h3>
+              <p>
+                Las consolidaciones enviadas por Secretaría aparecerán aquí.
+              </p>
             </div>
           ) : (
             <div className="request-list">
-              {pendingRequests.map((request) => (
-                <article className="request-card" key={request.id}>
+              {pendingConsolidations.map((consolidation) => (
+                <article className="request-card" key={consolidation.id}>
                   <div className="request-card-header">
                     <div>
-                      <strong>{request.requester_name}</strong>
-                      <p>{formatDate(request.created_at)}</p>
+                      <strong>
+                        Consolidación #
+                        {consolidation.id.slice(0, 8).toUpperCase()}
+                      </strong>
+                      <p>
+                        Secretaría: {consolidation.secretary_name ?? "—"}
+                        {" · "}
+                        {formatDate(consolidation.created_at)}
+                      </p>
                     </div>
                     <span className="status-pill neutral">
-                      Pendiente
+                      Pendiente de aprobación
                     </span>
                   </div>
 
-                  <p className="request-purpose">{request.purpose}</p>
+                  <p className="request-purpose">
+                    {consolidation.purpose}
+                  </p>
 
-                  <ul className="request-material-list">
-                    {request.items.map((item) => (
-                      <li key={item.id}>
-                        <span>{item.material_name}</span>
-                        <strong>
-                          {item.quantity_requested} {item.unit}
-                        </strong>
-                      </li>
-                    ))}
-                  </ul>
+                  {consolidation.requests.map((request) => (
+                    <div
+                      className="consolidated-request-group"
+                      key={request.request_id}
+                    >
+                      <div className="consolidated-request-heading">
+                        <strong>{request.requester_name}</strong>
+                        <span>
+                          Solicitud #{request.request_id.slice(0, 8).toUpperCase()}
+                        </span>
+                      </div>
+
+                      <div className="table-wrapper">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Material</th>
+                              <th>Código</th>
+                              <th>Solicitado</th>
+                              <th>Unidad</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {request.items.map((item) => (
+                              <tr key={item.request_item_id}>
+                                <td>{item.material_name}</td>
+                                <td>{item.material_code}</td>
+                                <td>{item.quantity_requested}</td>
+                                <td>{item.unit}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
 
                   <div className="request-field">
-                    <label>Motivo del rechazo (si corresponde)</label>
+                    <label>
+                      Motivo del rechazo (obligatorio si rechazas)
+                    </label>
                     <input
                       type="text"
-                      value={rejectionReasons[request.id] ?? ""}
+                      value={rejectionReasons[consolidation.id] ?? ""}
                       onChange={(event) =>
                         setRejectionReasons((current) => ({
                           ...current,
-                          [request.id]: event.target.value,
+                          [consolidation.id]: event.target.value,
                         }))
                       }
-                      placeholder="Explica por qué rechazas la solicitud"
+                      placeholder="Explica el motivo del rechazo"
                     />
                   </div>
 
@@ -616,19 +852,23 @@ export default function RequestsPage({ materials, roles }: Props) {
                     <button
                       type="button"
                       className="danger-action-button"
-                      onClick={() => void rejectRequest(request.id)}
+                      onClick={() =>
+                        void decideConsolidation(consolidation, "REJECT")
+                      }
                       disabled={submitting}
                     >
-                      Rechazar
+                      Rechazar consolidación
                     </button>
 
                     <button
                       type="button"
                       className="primary-action-button"
-                      onClick={() => void approveRequest(request.id)}
+                      onClick={() =>
+                        void decideConsolidation(consolidation, "APPROVE")
+                      }
                       disabled={submitting}
                     >
-                      Aprobar solicitud
+                      Aprobar consolidación
                     </button>
                   </div>
                 </article>
@@ -638,20 +878,28 @@ export default function RequestsPage({ materials, roles }: Props) {
         </section>
       )}
 
+      {/* BANDEJA DE ALMACENES */}
+
       {isWarehouse && (
         <section className="content-card request-section">
           <div className="section-heading">
             <div>
-              <h2>Solicitudes para entregar</h2>
-              <p>Registra las cantidades que realmente estás entregando.</p>
+              <h2>Solicitudes autorizadas para entregar</h2>
+              <p>
+                Solo aparecen solicitudes incluidas en consolidaciones aprobadas.
+              </p>
             </div>
-            <span className="count-badge">{warehouseRequests.length}</span>
+            <span className="count-badge">
+              {warehouseRequests.length}
+            </span>
           </div>
 
           {warehouseRequests.length === 0 ? (
             <div className="empty-state">
               <h3>No hay entregas pendientes</h3>
-              <p>Las solicitudes aprobadas aparecerán aquí.</p>
+              <p>
+                Cuando Supervisión apruebe una consolidación, sus solicitudes aparecerán aquí.
+              </p>
             </div>
           ) : (
             <div className="request-list">
@@ -660,9 +908,13 @@ export default function RequestsPage({ materials, roles }: Props) {
                   <div className="request-card-header">
                     <div>
                       <strong>{request.requester_name}</strong>
-                      <p>{formatDate(request.created_at)}</p>
+                      <p>
+                        Solicitud #{request.id.slice(0, 8).toUpperCase()}
+                        {" · "}
+                        {formatDate(request.created_at)}
+                      </p>
                     </div>
-                    <span className="status-pill neutral">
+                    <span className={`status-pill ${statusClass(request.status)}`}>
                       {statusLabel(request.status)}
                     </span>
                   </div>

@@ -20,6 +20,12 @@ from app.db.base import Base
 
 
 class RequestStatus(str, Enum):
+    PENDING_SECRETARY = "PENDING_SECRETARY"
+    IN_CONSOLIDATION = "IN_CONSOLIDATION"
+    CONSOLIDATED = "CONSOLIDATED"
+    CORRECTION_REQUESTED = "CORRECTION_REQUESTED"
+
+    # Estados del flujo anterior y de entrega.
     PENDING_APPROVAL = "PENDING_APPROVAL"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
@@ -44,14 +50,12 @@ class MaterialRequest(Base):
         index=True,
     )
 
-    # Supervisor principal asignado al momento de crear la solicitud.
     primary_supervisor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=True,
     )
 
-    # Supervisor alternativo asignado al momento de crear la solicitud.
     alternate_supervisor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
@@ -60,7 +64,7 @@ class MaterialRequest(Base):
 
     status: Mapped[str] = mapped_column(
         String(30),
-        default=RequestStatus.PENDING_APPROVAL.value,
+        default=RequestStatus.PENDING_SECRETARY.value,
         nullable=False,
         index=True,
     )
@@ -129,6 +133,10 @@ class MaterialRequest(Base):
         CheckConstraint(
             "status IN ("
             "'PENDING_APPROVAL', "
+            "'PENDING_SECRETARY', "
+            "'IN_CONSOLIDATION', "
+            "'CONSOLIDATED', "
+            "'CORRECTION_REQUESTED', "
             "'APPROVED', "
             "'REJECTED', "
             "'PARTIALLY_DELIVERED', "

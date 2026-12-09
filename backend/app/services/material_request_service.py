@@ -7,6 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
+    ConsolidatedRequest,
+    ConsolidatedRequestItem,
     Inventory,
     InventoryMovement,
     Material,
@@ -19,7 +21,6 @@ from app.models import (
 from app.schemas.material_request import (
     MaterialRequestCreate,
     MaterialRequestDelivery,
-    RequestDecision,
 )
 
 
@@ -88,33 +89,50 @@ def get_request_or_404(
     return request
 
 
-def get_available_supervisor(
-    db: Session,
-    supervisor_id,
-) -> User | None:
-    if supervisor_id is None:
-        return None
+def get_user_roles(user: User) -> set[str]:
+    return {role.name for role in user.roles}
 
-    supervisor = db.scalar(
-        select(User)
-        .options(selectinload(User.roles))
-        .where(User.id == supervisor_id)
+
+def get_assigned_secretary(
+    db: Session,
+    user_id,
+) -> User:
+    reporting = db.scalar(
+        select(UserReporting).where(
+            UserReporting.user_id == user_id
+        )
     )
 
-    if supervisor is None:
-        return None
+    if reporting is None or reporting.secretary_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "No tienes una Secretaría asignada. "
+                "Contacta al administrador para configurar tu dependencia."
+            ),
+        )
 
-    roles = {role.name for role in supervisor.roles}
+    secretary = db.scalar(
+        select(User)
+        .options(selectinload(User.roles))
+        .where(User.id == reporting.secretary_id)
+    )
 
-    if (
-        not supervisor.is_active
-        or not supervisor.is_available_for_approvals
-        or "SUPERVISOR" not in roles
-        or "WAREHOUSE" in roles
-    ):
-        return None
+    if secretary is None or not secretary.is_active:
+        raise HTTPException(
+            status_code=409,
+            detail="La Secretaría asignada no está activa.",
+        )
 
-    return supervisor
+    roles = get_user_roles(secretary)
+
+    if "SECRETARY" not in roles or "WAREHOUSE" in roles:
+        raise HTTPException(
+            status_code=409,
+            detail="La Secretaría asignada no tiene un rol válido.",
+        )
+
+    return secretary
 
 
 def create_material_request(
@@ -122,47 +140,9 @@ def create_material_request(
     data: MaterialRequestCreate,
     current_user: User,
 ):
-    reporting = db.scalar(
-        select(UserReporting).where(
-            UserReporting.user_id == current_user.id
-        )
-    )
-
-    primary_id = (
-        reporting.primary_supervisor_id
-        if reporting
-        else None
-    )
-
-    alternate_id = (
-        reporting.alternate_supervisor_id
-        if reporting
-        else None
-    )
-
-    # Debe existir al menos un supervisor asignado.
-    if primary_id is None and alternate_id is None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "No tienes un supervisor asignado. "
-                "Contacta al administrador para configurar tu dependencia."
-            ),
-        )
-
-    # Si existe supervisor principal, debe estar disponible
-    # o debe existir un alternativo disponible.
-    primary = get_available_supervisor(db, primary_id)
-    alternate = get_available_supervisor(db, alternate_id)
-
-    if primary is None and alternate is None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "No hay supervisores disponibles para aprobar "
-                "tu solicitud actualmente."
-            ),
-        )
+    # La solicitud necesita una Secretaría asignada.
+    # No se consulta el supervisor del solicitante para aprobarla.
+    get_assigned_secretary(db, current_user.id)
 
     material_ids = [item.material_id for item in data.items]
 
@@ -173,21 +153,22 @@ def create_material_request(
         )
     ).all()
 
-    materials_by_id = {material.id: material for material in materials}
+    materials_by_id = {
+        material.id: material
+        for material in materials
+    }
 
     missing_ids = set(material_ids) - set(materials_by_id)
 
     if missing_ids:
         raise HTTPException(
             status_code=400,
-            detail="Uno o más materiales no existen o están inactivos",
+            detail="Uno o más materiales no existen o están inactivos.",
         )
 
     request = MaterialRequest(
         requester_id=current_user.id,
-        primary_supervisor_id=primary_id,
-        alternate_supervisor_id=alternate_id,
-        status=RequestStatus.PENDING_APPROVAL.value,
+        status=RequestStatus.PENDING_SECRETARY.value,
         purpose=data.purpose,
     )
 
@@ -204,12 +185,39 @@ def create_material_request(
 
     try:
         db.add(request)
+        db.flush()
+
+        from app.models import MaterialRequestAudit
+
+        db.add(
+            MaterialRequestAudit(
+                request_id=request.id,
+                actor_id=current_user.id,
+                event_type="REQUEST_CREATED",
+                after_data={
+                    "status": RequestStatus.PENDING_SECRETARY.value,
+                    "purpose": data.purpose,
+                    "items": [
+                        {
+                            "material_id": str(item.material_id),
+                            "quantity_requested": str(
+                                item.quantity_requested
+                            ),
+                        }
+                        for item in request.items
+                    ],
+                },
+            )
+        )
+
         db.commit()
     except Exception:
         db.rollback()
         raise
 
-    return request_to_dict(get_request_or_404(db, request.id))
+    return request_to_dict(
+        get_request_or_404(db, request.id)
+    )
 
 
 def list_my_requests(
@@ -225,153 +233,39 @@ def list_my_requests(
     return [request_to_dict(item) for item in requests]
 
 
-def list_pending_approvals(
-    db: Session,
-    current_user: User,
-):
-    roles = {role.name for role in current_user.roles}
-
-    if "SUPERVISOR" not in roles or "WAREHOUSE" in roles:
-        raise HTTPException(
-            status_code=403,
-            detail="Solo un supervisor puede aprobar solicitudes",
-        )
-
-    requests = db.scalars(
+def list_warehouse_requests(db: Session):
+    # Una solicitud solo puede llegar a Almacenes si está aprobada
+    # y todos sus artículos están vinculados a una consolidación aprobada.
+    statement = (
         request_query()
+        .join(
+            RequestItem,
+            RequestItem.request_id == MaterialRequest.id,
+        )
+        .join(
+            ConsolidatedRequestItem,
+            ConsolidatedRequestItem.request_item_id == RequestItem.id,
+        )
+        .join(
+            ConsolidatedRequest,
+            ConsolidatedRequest.id
+            == ConsolidatedRequestItem.consolidated_request_id,
+        )
         .where(
-            MaterialRequest.status
-            == RequestStatus.PENDING_APPROVAL.value
-        )
-        .order_by(MaterialRequest.created_at.asc())
-    ).unique().all()
-
-    eligible = []
-
-    for request in requests:
-        if request.requester_id == current_user.id:
-            continue
-
-        primary = get_available_supervisor(
-            db,
-            request.primary_supervisor_id,
-        )
-
-        alternate = get_available_supervisor(
-            db,
-            request.alternate_supervisor_id,
-        )
-
-        # El principal tiene prioridad siempre que esté disponible.
-        if primary and primary.id == current_user.id:
-            eligible.append(request)
-            continue
-
-        # El alternativo solo puede actuar cuando el principal
-        # no está disponible.
-        if (
-            primary is None
-            and alternate
-            and alternate.id == current_user.id
-        ):
-            eligible.append(request)
-
-    return [request_to_dict(item) for item in eligible]
-
-
-def decide_request(
-    db: Session,
-    request_id,
-    data: RequestDecision,
-    current_user: User,
-):
-    request = get_request_or_404(db, request_id)
-
-    if request.status != RequestStatus.PENDING_APPROVAL.value:
-        raise HTTPException(
-            status_code=409,
-            detail="Esta solicitud ya fue procesada",
-        )
-
-    if request.requester_id == current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="No puedes aprobar o rechazar tu propia solicitud",
-        )
-
-    roles = {role.name for role in current_user.roles}
-
-    if "SUPERVISOR" not in roles or "WAREHOUSE" in roles:
-        raise HTTPException(
-            status_code=403,
-            detail="No tienes permisos de supervisor",
-        )
-
-    primary = get_available_supervisor(
-        db,
-        request.primary_supervisor_id,
-    )
-
-    alternate = get_available_supervisor(
-        db,
-        request.alternate_supervisor_id,
-    )
-
-    is_primary = (
-        primary is not None
-        and primary.id == current_user.id
-    )
-
-    is_alternate = (
-        primary is None
-        and alternate is not None
-        and alternate.id == current_user.id
-    )
-
-    if not is_primary and not is_alternate:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "No eres el supervisor autorizado para esta solicitud "
-                "o no estás disponible para aprobar."
+            ConsolidatedRequest.status.in_(
+                ["APPROVED", "SENT_TO_WAREHOUSE", "COMPLETED"]
+            ),
+            MaterialRequest.status.in_(
+                [
+                    RequestStatus.APPROVED.value,
+                    RequestStatus.PARTIALLY_DELIVERED.value,
+                ]
             ),
         )
-
-    if data.decision == "REJECT":
-        request.status = RequestStatus.REJECTED.value
-        request.rejection_reason = data.rejection_reason
-        request.approved_by_id = current_user.id
-        request.approved_at = datetime.now(timezone.utc)
-
-    else:
-        request.status = RequestStatus.APPROVED.value
-        request.approved_by_id = current_user.id
-        request.approved_at = datetime.now(timezone.utc)
-        request.rejection_reason = None
-
-        for item in request.items:
-            item.quantity_approved = item.quantity_requested
-
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-
-    return request_to_dict(get_request_or_404(db, request.id))
-
-
-def list_warehouse_requests(db: Session):
-    requests = db.scalars(
-        request_query()
-        .where(
-            MaterialRequest.status.in_([
-                RequestStatus.APPROVED.value,
-                RequestStatus.PARTIALLY_DELIVERED.value,
-            ])
-        )
         .order_by(MaterialRequest.approved_at.asc())
-    ).unique().all()
+    )
+
+    requests = db.scalars(statement).unique().all()
 
     return [request_to_dict(item) for item in requests]
 
@@ -390,7 +284,39 @@ def deliver_materials(
     ):
         raise HTTPException(
             status_code=409,
-            detail="La solicitud no está pendiente de entrega",
+            detail="La solicitud no está pendiente de entrega.",
+        )
+
+    # Verificación adicional: no basta con que el estado individual
+    # diga APPROVED. Debe estar dentro de una consolidación aprobada.
+    approved_consolidation = db.scalar(
+        select(ConsolidatedRequest.id)
+        .join(
+            ConsolidatedRequestItem,
+            ConsolidatedRequestItem.consolidated_request_id
+            == ConsolidatedRequest.id,
+        )
+        .join(
+            RequestItem,
+            RequestItem.id
+            == ConsolidatedRequestItem.request_item_id,
+        )
+        .where(
+            RequestItem.request_id == request.id,
+            ConsolidatedRequest.status.in_(
+                ["APPROVED", "SENT_TO_WAREHOUSE", "COMPLETED"]
+            ),
+        )
+        .limit(1)
+    )
+
+    if approved_consolidation is None:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Esta solicitud no pertenece a una consolidación "
+                "aprobada por Supervisión."
+            ),
         )
 
     request_items = {
@@ -406,37 +332,43 @@ def deliver_materials(
     if len(delivery_ids) != len(set(delivery_ids)):
         raise HTTPException(
             status_code=400,
-            detail="No repitas un mismo artículo en la entrega",
+            detail="No repitas un mismo artículo en la entrega.",
         )
 
     inventory_changes = []
 
-    # Validamos y bloqueamos todo antes de modificar existencias.
+    # Primero validar todos los artículos y bloquear existencias.
     for delivery in data.items:
         request_item = request_items.get(delivery.request_item_id)
 
         if request_item is None:
             raise HTTPException(
                 status_code=400,
-                detail="El artículo no pertenece a esta solicitud",
+                detail="El artículo no pertenece a esta solicitud.",
             )
 
-        approved = request_item.quantity_approved or Decimal("0.00")
+        approved = (
+            request_item.quantity_approved
+            or Decimal("0.00")
+        )
+
         remaining = approved - request_item.quantity_delivered
 
         if delivery.quantity_delivered > remaining:
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    f"La cantidad a entregar supera lo aprobado "
-                    f"para {request_item.material.name}. "
+                    f"La cantidad supera lo aprobado para "
+                    f"{request_item.material.name}. "
                     f"Pendiente: {remaining}"
                 ),
             )
 
         inventory = db.scalar(
             select(Inventory)
-            .where(Inventory.material_id == request_item.material_id)
+            .where(
+                Inventory.material_id == request_item.material_id
+            )
             .with_for_update()
         )
 
@@ -445,7 +377,7 @@ def deliver_materials(
                 status_code=404,
                 detail=(
                     f"No existe inventario para "
-                    f"{request_item.material.name}"
+                    f"{request_item.material.name}."
                 ),
             )
 
@@ -460,10 +392,14 @@ def deliver_materials(
             )
 
         inventory_changes.append(
-            (request_item, inventory, delivery.quantity_delivered)
+            (
+                request_item,
+                inventory,
+                delivery.quantity_delivered,
+            )
         )
 
-    # Aplicamos los cambios y registramos movimientos.
+    # Aplicar cambios y registrar movimientos.
     for request_item, inventory, quantity in inventory_changes:
         previous_quantity = inventory.quantity
         new_quantity = previous_quantity - quantity
@@ -479,7 +415,6 @@ def deliver_materials(
         if data.notes:
             reason += f" Observaciones: {data.notes.strip()}"
 
-        
         db.add(
             InventoryMovement(
                 inventory_id=inventory.id,
@@ -494,9 +429,9 @@ def deliver_materials(
             )
         )
 
-
     all_delivered = all(
-        item.quantity_delivered == (item.quantity_approved or Decimal("0.00"))
+        item.quantity_delivered
+        == (item.quantity_approved or Decimal("0.00"))
         for item in request.items
     )
 
@@ -512,4 +447,6 @@ def deliver_materials(
         db.rollback()
         raise
 
-    return request_to_dict(get_request_or_404(db, request.id))
+    return request_to_dict(
+        get_request_or_404(db, request.id)
+    )

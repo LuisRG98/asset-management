@@ -11,16 +11,14 @@ from app.schemas.material_request import (
     MaterialRequestCreate,
     MaterialRequestDelivery,
     MaterialRequestResponse,
-    RequestDecision,
 )
 from app.services.material_request_service import (
     create_material_request,
-    decide_request,
     deliver_materials,
     list_my_requests,
-    list_pending_approvals,
     list_warehouse_requests,
 )
+
 
 router = APIRouter(
     prefix="/material-requests",
@@ -55,42 +53,6 @@ def get_my_requests(
 ):
     return list_my_requests(
         db=db,
-        current_user=current_user,
-    )
-
-
-@router.get(
-    "/pending-approval",
-    response_model=list[MaterialRequestResponse],
-)
-def get_pending_approvals(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles("SUPERVISOR")
-    ),
-):
-    return list_pending_approvals(
-        db=db,
-        current_user=current_user,
-    )
-
-
-@router.patch(
-    "/{request_id}/decision",
-    response_model=MaterialRequestResponse,
-)
-def process_request_decision(
-    request_id: UUID,
-    data: RequestDecision,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles("SUPERVISOR")
-    ),
-):
-    return decide_request(
-        db=db,
-        request_id=request_id,
-        data=data,
         current_user=current_user,
     )
 

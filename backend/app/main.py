@@ -12,6 +12,7 @@ from app.api.users import router as users_router
 from app.api.materials import router as materials_router
 from app.api.inventory import router as inventory_router
 from app.api.material_requests import router as material_requests_router
+from app.api.consolidated_requests import router as consolidated_requests_router
 from app.api.reports import router as reports_router
 
 
@@ -67,4 +68,5 @@ app.include_router(users_router, prefix="/api/v1")
 app.include_router(materials_router, prefix="/api/v1")
 app.include_router(inventory_router, prefix="/api/v1")
 app.include_router(material_requests_router, prefix="/api/v1")
+app.include_router(consolidated_requests_router, prefix="/api/v1")
 app.include_router(reports_router, prefix="/api/v1")
