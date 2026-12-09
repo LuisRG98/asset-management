@@ -8,6 +8,7 @@ import InventoryPage from "./pages/InventoryPage";
 import MaterialsPage from "./pages/MaterialsPage";
 import RequestsPage from "./pages/RequestsPage";
 import UsersPage from "./pages/UsersPage";
+import ReportsPage from "./pages/ReportsPage";
 
 import { api } from "./services/api";
 
@@ -368,6 +369,10 @@ function App() {
           roles={roles}
         />
       );
+      break;
+    
+    case "reports":
+      content = <ReportsPage roles={roles} />;
       break;
 
     case "users":

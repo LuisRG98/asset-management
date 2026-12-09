@@ -16,3 +16,5 @@ pytest
 httpx
 
 email-validator
+
+reportlab

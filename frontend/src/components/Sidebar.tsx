@@ -36,6 +36,7 @@ export default function Sidebar({
 
       <nav className="navigation">
         <button
+          type="button"
           className={navClass("dashboard")}
           onClick={() => onNavigate("dashboard")}
         >
@@ -44,6 +45,7 @@ export default function Sidebar({
         </button>
 
         <button
+          type="button"
           className={navClass("materials")}
           onClick={() => onNavigate("materials")}
         >
@@ -52,6 +54,7 @@ export default function Sidebar({
         </button>
 
         <button
+          type="button"
           className={navClass("requests")}
           onClick={() => onNavigate("requests")}
         >
@@ -60,11 +63,21 @@ export default function Sidebar({
         </button>
 
         <button
+          type="button"
           className={navClass("inventory")}
           onClick={() => onNavigate("inventory")}
         >
           <span className="nav-icon">▣</span>
           Inventario
+        </button>
+
+        <button
+          type="button"
+          className={navClass("reports")}
+          onClick={() => onNavigate("reports")}
+        >
+          <span className="nav-icon">▥</span>
+          Reportes
         </button>
 
         {isAdmin && (
@@ -74,6 +87,7 @@ export default function Sidebar({
             </div>
 
             <button
+              type="button"
               className={navClass("users")}
               onClick={() => onNavigate("users")}
             >
@@ -96,7 +110,11 @@ export default function Sidebar({
           </div>
         </div>
 
-        <button className="logout-button" onClick={onLogout}>
+        <button
+          type="button"
+          className="logout-button"
+          onClick={onLogout}
+        >
           ↪ Cerrar sesión
         </button>
       </div>

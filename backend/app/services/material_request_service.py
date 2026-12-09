@@ -479,10 +479,13 @@ def deliver_materials(
         if data.notes:
             reason += f" Observaciones: {data.notes.strip()}"
 
+        
         db.add(
             InventoryMovement(
                 inventory_id=inventory.id,
                 user_id=current_user.id,
+                request_id=request.id,
+                request_item_id=request_item.id,
                 movement_type="EXIT",
                 quantity=quantity,
                 previous_quantity=previous_quantity,
@@ -490,6 +493,7 @@ def deliver_materials(
                 reason=reason,
             )
         )
+
 
     all_delivered = all(
         item.quantity_delivered == (item.quantity_approved or Decimal("0.00"))

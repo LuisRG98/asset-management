@@ -40,6 +40,20 @@ class InventoryMovement(Base):
         index=True,
     )
 
+    request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("material_requests.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
+    request_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("request_items.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
     movement_type: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
@@ -74,4 +88,14 @@ class InventoryMovement(Base):
     inventory = relationship(
         "Inventory",
         back_populates="movements",
+    )
+
+    request = relationship(
+        "MaterialRequest",
+        foreign_keys=[request_id],
+    )
+
+    request_item = relationship(
+        "RequestItem",
+        foreign_keys=[request_item_id],
     )

@@ -121,4 +121,5 @@ export type Page =
   | "inventory"
   | "materials"
   | "requests"
-  | "users";
+  | "users"
+  | "reports";

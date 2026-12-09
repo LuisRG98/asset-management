@@ -66,6 +66,68 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
+
+async function downloadPdf(
+  endpoint: string,
+  dateFrom?: string,
+  dateTo?: string,
+): Promise<void> {
+  const token = sessionStorage.getItem("access_token");
+
+  const query = new URLSearchParams();
+
+  if (dateFrom) query.set("date_from", dateFrom);
+  if (dateTo) query.set("date_to", dateTo);
+
+  const queryString = query.toString();
+  const url = `${API_URL}${endpoint}${
+    queryString ? `?${queryString}` : ""
+  }`;
+
+  const response = await fetch(url, {
+    method: "GET",
+    headers: token
+      ? { Authorization: `Bearer ${token}` }
+      : {},
+  });
+
+  if (!response.ok) {
+    let message = `Error HTTP ${response.status}`;
+
+    try {
+      const data = await response.json();
+      message =
+        typeof data.detail === "string"
+          ? data.detail
+          : JSON.stringify(data.detail ?? data);
+    } catch {
+      // La respuesta no contenía JSON.
+    }
+
+    throw new Error(message);
+  }
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+
+  const filename =
+    response.headers
+      .get("Content-Disposition")
+      ?.match(/filename="?([^"]+)"?/i)?.[1] ??
+    "reporte.pdf";
+
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  URL.revokeObjectURL(objectUrl);
+}
+
+
 export const api = {
   // --------------------------------------------------
   // AUTENTICACIÓN
@@ -253,4 +315,18 @@ export const api = {
       },
     );
   },
+
+
+  // --------------------------------------------------
+  // REPORTES PDF
+  // --------------------------------------------------
+
+  downloadReport(
+    endpoint: string,
+    dateFrom?: string,
+    dateTo?: string,
+  ) {
+    return downloadPdf(endpoint, dateFrom, dateTo);
+  },
+
 };
