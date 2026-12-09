@@ -2,7 +2,8 @@
 import type { ReactNode } from "react";
 import Sidebar from "./Sidebar";
 
-type Page = "dashboard" | "inventory" | "materials";
+import type { Page } from "../types";
+
 
 export default function AppLayout({
   page,

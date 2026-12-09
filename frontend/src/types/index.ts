@@ -95,3 +95,9 @@ export type MaterialDelivery = {
   }[];
   notes?: string;
 };
+
+export type Page =
+  | "dashboard"
+  | "inventory"
+  | "materials"
+  | "requests";

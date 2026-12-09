@@ -1,9 +1,5 @@
 
-type Page =
-  | "dashboard"
-  | "inventory"
-  | "materials"
-  | "requests";
+import type { Page } from "../types";
 
 type SidebarProps = {
   page: Page;

@@ -7,14 +7,13 @@ import InventoryPage from "./pages/InventoryPage";
 import MaterialsPage from "./pages/MaterialsPage";
 import RequestsPage from "./pages/RequestsPage";
 import { api } from "./services/api";
-import type { InventoryItem, Material, User } from "./types";
+import type {
+  InventoryItem,
+  Material,
+  User,
+  Page,
+} from "./types";
 import "./App.css";
-
-type Page =
-  | "dashboard"
-  | "inventory"
-  | "materials"
-  | "requests";
 
 function Login({
   onLogin,
