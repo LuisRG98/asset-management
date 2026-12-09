@@ -10,12 +10,10 @@ from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models import User
 from app.services.report_service import (
-    personal_requests_pdf,
-    secretary_consolidations_pdf,
-    supervisor_consolidations_pdf,
-    warehouse_inventory_pdf,
-    warehouse_deliveries_pdf,
+    get_report_data,
+    report_pdf,
 )
+
 
 router = APIRouter(
     prefix="/reports",
@@ -34,38 +32,68 @@ def validate_dates(
         )
 
 
-def pdf_response(
-    content: bytes,
-    filename: str,
+def get_report(
+    report_key: str,
+    db: Session,
+    current_user: User,
+    date_from: date | None,
+    date_to: date | None,
 ):
+    validate_dates(date_from, date_to)
+
+    try:
+        return get_report_data(
+            db=db,
+            report_key=report_key,
+            current_user=current_user,
+            date_from=date_from,
+            date_to=date_to,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+
+
+def pdf_response(content: bytes, filename: str):
     return StreamingResponse(
         BytesIO(content),
         media_type="application/pdf",
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="{filename}"'
-            ),
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
     )
 
 
-# ============================================================
-# REPORTE PERSONAL
-# Disponible para cualquier usuario autenticado.
-# La consulta se limita al ID del usuario autenticado.
-# ============================================================
-
-@router.get("/my-requests/pdf")
-def get_my_requests_report(
-    date_from: date | None = Query(default=None),
-    date_to: date | None = Query(default=None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+def report_data_endpoint(
+    report_key: str,
+    filename: str,
+    db: Session,
+    current_user: User,
+    date_from: date | None,
+    date_to: date | None,
 ):
-    validate_dates(date_from, date_to)
+    return get_report(
+        report_key=report_key,
+        db=db,
+        current_user=current_user,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
-    content = personal_requests_pdf(
+
+def report_pdf_endpoint(
+    report_key: str,
+    filename: str,
+    db: Session,
+    current_user: User,
+    date_from: date | None,
+    date_to: date | None,
+):
+    data = get_report(
+        report_key=report_key,
         db=db,
         current_user=current_user,
         date_from=date_from,
@@ -73,19 +101,55 @@ def get_my_requests_report(
     )
 
     return pdf_response(
-        content,
+        report_pdf(data),
+        filename,
+    )
+
+
+# ============================================================
+# REPORTE PERSONAL
+# ============================================================
+
+@router.get("/my-requests/data")
+def my_requests_data(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return report_data_endpoint(
+        "my-requests",
         "mis-solicitudes.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
+    )
+
+
+@router.get("/my-requests/pdf")
+def my_requests_pdf(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return report_pdf_endpoint(
+        "my-requests",
+        "mis-solicitudes.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
     )
 
 
 # ============================================================
 # REPORTE DE SECRETARÍA
-# SECRETARY y ADMIN.
-# Se limita a las consolidaciones creadas por esa secretaría.
 # ============================================================
 
-@router.get("/secretary/consolidations/pdf")
-def get_secretary_consolidations_report(
+@router.get("/secretary/consolidations/data")
+def secretary_consolidations_data(
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -93,29 +157,41 @@ def get_secretary_consolidations_report(
         require_roles("SECRETARY", "ADMIN")
     ),
 ):
-    validate_dates(date_from, date_to)
-
-    content = secretary_consolidations_pdf(
-        db=db,
-        current_user=current_user,
-        date_from=date_from,
-        date_to=date_to,
+    return report_data_endpoint(
+        "secretary-consolidations",
+        "consolidaciones-secretaria.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
     )
 
-    return pdf_response(
-        content,
+
+@router.get("/secretary/consolidations/pdf")
+def secretary_consolidations_pdf(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_roles("SECRETARY", "ADMIN")
+    ),
+):
+    return report_pdf_endpoint(
+        "secretary-consolidations",
         "consolidaciones-secretaria.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
     )
 
 
 # ============================================================
 # REPORTE DE SUPERVISIÓN
-# SUPERVISOR y ADMIN.
-# Solo consolidaciones aprobadas por el usuario autenticado.
 # ============================================================
 
-@router.get("/supervisor/consolidations/pdf")
-def get_supervisor_consolidations_report(
+@router.get("/supervisor/consolidations/data")
+def supervisor_consolidations_data(
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -123,48 +199,81 @@ def get_supervisor_consolidations_report(
         require_roles("SUPERVISOR", "ADMIN")
     ),
 ):
-    validate_dates(date_from, date_to)
-
-    content = supervisor_consolidations_pdf(
-        db=db,
-        current_user=current_user,
-        date_from=date_from,
-        date_to=date_to,
-    )
-
-    return pdf_response(
-        content,
+    return report_data_endpoint(
+        "supervisor-consolidations",
         "consolidaciones-aprobadas.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
+    )
+
+
+@router.get("/supervisor/consolidations/pdf")
+def supervisor_consolidations_pdf(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_roles("SUPERVISOR", "ADMIN")
+    ),
+):
+    return report_pdf_endpoint(
+        "supervisor-consolidations",
+        "consolidaciones-aprobadas.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
     )
 
 
 # ============================================================
-# REPORTE DE EXISTENCIAS
-# WAREHOUSE y ADMIN.
+# EXISTENCIAS DE ALMACÉN
+# Es una fotografía del inventario actual, no histórica.
+# Por eso no se filtra por fechas.
 # ============================================================
 
-@router.get("/warehouse/inventory/pdf")
-def get_warehouse_inventory_report(
+@router.get("/warehouse/inventory/data")
+def warehouse_inventory_data(
     db: Session = Depends(get_db),
     current_user: User = Depends(
         require_roles("WAREHOUSE", "ADMIN")
     ),
 ):
-    content = warehouse_inventory_pdf(db)
-
-    return pdf_response(
-        content,
+    return report_data_endpoint(
+        "warehouse-inventory",
         "materiales-disponibles.pdf",
+        db,
+        current_user,
+        None,
+        None,
+    )
+
+
+@router.get("/warehouse/inventory/pdf")
+def warehouse_inventory_pdf(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_roles("WAREHOUSE", "ADMIN")
+    ),
+):
+    return report_pdf_endpoint(
+        "warehouse-inventory",
+        "materiales-disponibles.pdf",
+        db,
+        current_user,
+        None,
+        None,
     )
 
 
 # ============================================================
-# REPORTE DE ENTREGAS
-# WAREHOUSE y ADMIN.
+# ENTREGAS DE ALMACÉN
 # ============================================================
 
-@router.get("/warehouse/deliveries/pdf")
-def get_warehouse_deliveries_report(
+@router.get("/warehouse/deliveries/data")
+def warehouse_deliveries_data(
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -172,15 +281,30 @@ def get_warehouse_deliveries_report(
         require_roles("WAREHOUSE", "ADMIN")
     ),
 ):
-    validate_dates(date_from, date_to)
-
-    content = warehouse_deliveries_pdf(
-        db=db,
-        date_from=date_from,
-        date_to=date_to,
+    return report_data_endpoint(
+        "warehouse-deliveries",
+        "materiales-entregados.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
     )
 
-    return pdf_response(
-        content,
+
+@router.get("/warehouse/deliveries/pdf")
+def warehouse_deliveries_pdf(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_roles("WAREHOUSE", "ADMIN")
+    ),
+):
+    return report_pdf_endpoint(
+        "warehouse-deliveries",
         "materiales-entregados.pdf",
+        db,
+        current_user,
+        date_from,
+        date_to,
     )

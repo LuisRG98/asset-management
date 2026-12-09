@@ -1,15 +1,17 @@
 
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from html import escape
 from io import BytesIO
 
-from fastapi import HTTPException
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import (
+    LongTable,
+    PageBreak,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -31,12 +33,81 @@ from app.models import (
 )
 
 
-def _date_filter(
-    statement,
-    column,
-    date_from: date | None,
-    date_to: date | None,
-):
+REPORTS = {
+    "my-requests": {
+        "title": "Reporte personal de solicitudes",
+        "columns": [
+            ("request", "Solicitud", 0.9),
+            ("date", "Fecha", 1.2),
+            ("status", "Estado", 1.1),
+            ("code", "Código", 0.9),
+            ("material", "Material", 1.8),
+            ("unit", "Unidad", 0.7),
+            ("requested", "Solicitado", 0.9),
+            ("approved", "Aprobado", 0.9),
+            ("delivered", "Entregado", 0.9),
+        ],
+    },
+    "secretary-consolidations": {
+        "title": "Reporte de consolidaciones de Secretaría",
+        "columns": [
+            ("consolidation", "Consolidación", 1.0),
+            ("created_at", "Creación", 1.1),
+            ("approved_at", "Aprobación", 1.1),
+            ("status", "Estado", 1.0),
+            ("requester", "Solicitante", 1.4),
+            ("code", "Código", 0.8),
+            ("material", "Material", 1.5),
+            ("unit", "Unidad", 0.7),
+            ("requested", "Solicitado", 0.9),
+            ("approved", "Aprobado", 0.9),
+        ],
+    },
+    "supervisor-consolidations": {
+        "title": "Reporte de consolidaciones aprobadas",
+        "columns": [
+            ("consolidation", "Consolidación", 1.0),
+            ("approved_at", "Aprobación", 1.1),
+            ("secretary", "Secretaría", 1.3),
+            ("requester", "Solicitante", 1.3),
+            ("code", "Código", 0.8),
+            ("material", "Material", 1.5),
+            ("unit", "Unidad", 0.7),
+            ("requested", "Solicitado", 0.9),
+            ("approved", "Aprobado", 0.9),
+        ],
+    },
+    "warehouse-inventory": {
+        "title": "Reporte de existencias de almacén",
+        "columns": [
+            ("code", "Código", 1.0),
+            ("material", "Material", 1.8),
+            ("description", "Descripción", 2.5),
+            ("unit", "Unidad", 0.8),
+            ("quantity", "Existencia", 1.0),
+            ("minimum", "Mínimo", 1.0),
+            ("status", "Estado", 1.1),
+        ],
+    },
+    "warehouse-deliveries": {
+        "title": "Reporte de materiales entregados",
+        "columns": [
+            ("request", "Solicitud", 0.9),
+            ("date", "Fecha entrega", 1.1),
+            ("requester", "Solicitante", 1.3),
+            ("code", "Código", 0.8),
+            ("material", "Material", 1.4),
+            ("unit", "Unidad", 0.7),
+            ("requested", "Solicitado", 0.9),
+            ("approved", "Aprobado", 0.9),
+            ("delivered", "Entregado", 0.9),
+            ("remaining", "Stock restante", 1.0),
+        ],
+    },
+}
+
+
+def _date_filter(statement, column, date_from, date_to):
     if date_from:
         start = datetime.combine(
             date_from,
@@ -56,7 +127,454 @@ def _date_filter(
     return statement
 
 
-def _pdf_document(title: str, subtitle: str = ""):
+def _date_text(value):
+    if value is None:
+        return "—"
+
+    return value.strftime("%d/%m/%Y %H:%M")
+
+
+def _quantity(value):
+    if value is None:
+        return "0"
+
+    return f"{Decimal(str(value)):,.2f}"
+
+
+def _sum_quantity(rows, key):
+    total = Decimal("0")
+
+    for row in rows:
+        value = str(row.get(key, "0")).replace(",", "")
+        total += Decimal(value)
+
+    return _quantity(total)
+
+
+def _short_id(value):
+    return str(value)[:8].upper() if value else "—"
+
+
+def _status_text(value):
+    if value is None:
+        return "—"
+
+    value = str(value)
+
+    labels = {
+        "PENDING_SECRETARY": "Pendiente de Secretaría",
+        "IN_CONSOLIDATION": "En consolidación",
+        "PENDING_APPROVAL": "Pendiente de aprobación",
+        "APPROVED": "Aprobada",
+        "REJECTED": "Rechazada",
+        "PARTIALLY_DELIVERED": "Entrega parcial",
+        "DELIVERED": "Entregada",
+        "CANCELLED": "Cancelada",
+        "SENT_TO_WAREHOUSE": "Enviada a almacén",
+        "COMPLETED": "Completada",
+    }
+
+    return labels.get(value, value.replace("_", " ").title())
+
+
+def _empty_result(report_key, current_user, date_from, date_to):
+    return {
+        "report_key": report_key,
+        "title": REPORTS[report_key]["title"],
+        "generated_at": _date_text(datetime.now()),
+        "generated_by": current_user.full_name,
+        "date_from": date_from.isoformat() if date_from else None,
+        "date_to": date_to.isoformat() if date_to else None,
+        "total_records": 0,
+        "summary": {
+            "requested": "0.00",
+            "approved": "0.00",
+            "delivered": "0.00",
+        },
+        "columns": [
+            {"key": key, "label": label}
+            for key, label, _ in REPORTS[report_key]["columns"]
+        ],
+        "rows": [],
+    }
+
+
+def get_report_data(
+    db: Session,
+    report_key: str,
+    current_user: User,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    if report_key not in REPORTS:
+        raise ValueError("Tipo de reporte no válido.")
+
+    result = _empty_result(
+        report_key,
+        current_user,
+        date_from,
+        date_to,
+    )
+
+    rows = []
+
+    # --------------------------------------------------------
+    # 1. SOLICITUDES PERSONALES
+    # --------------------------------------------------------
+
+    if report_key == "my-requests":
+        statement = (
+            select(MaterialRequest)
+            .options(
+                selectinload(MaterialRequest.items).selectinload(
+                    RequestItem.material
+                )
+            )
+            .where(
+                MaterialRequest.requester_id == current_user.id
+            )
+            .order_by(MaterialRequest.created_at.desc())
+        )
+
+        statement = _date_filter(
+            statement,
+            MaterialRequest.created_at,
+            date_from,
+            date_to,
+        )
+
+        requests = db.scalars(statement).unique().all()
+
+        for request in requests:
+            for item in request.items:
+                rows.append({
+                    "request": _short_id(request.id),
+                    "date": _date_text(request.created_at),
+                    "status": _status_text(request.status),
+                    "code": item.material.code,
+                    "material": item.material.name,
+                    "unit": item.material.unit,
+                    "requested": _quantity(item.quantity_requested),
+                    "approved": _quantity(item.quantity_approved),
+                    "delivered": _quantity(item.quantity_delivered),
+                })
+
+    # --------------------------------------------------------
+    # 2. CONSOLIDACIONES DE SECRETARÍA
+    # --------------------------------------------------------
+
+    elif report_key == "secretary-consolidations":
+        statement = (
+            select(ConsolidatedRequest)
+            .options(
+                selectinload(ConsolidatedRequest.items)
+                .selectinload(
+                    ConsolidatedRequestItem.request_item
+                )
+                .selectinload(RequestItem.material),
+
+                selectinload(ConsolidatedRequest.items)
+                .selectinload(
+                    ConsolidatedRequestItem.request_item
+                )
+                .selectinload(RequestItem.request)
+                .selectinload(MaterialRequest.requester),
+            )
+            .where(
+                ConsolidatedRequest.secretary_id == current_user.id
+            )
+            .order_by(ConsolidatedRequest.created_at.desc())
+        )
+
+        statement = _date_filter(
+            statement,
+            ConsolidatedRequest.created_at,
+            date_from,
+            date_to,
+        )
+
+        consolidations = db.scalars(statement).unique().all()
+
+        for consolidation in consolidations:
+            for consolidated_item in consolidation.items:
+                item = consolidated_item.request_item
+                request = item.request
+
+                rows.append({
+                    "consolidation": _short_id(consolidation.id),
+                    "created_at": _date_text(consolidation.created_at),
+                    "approved_at": _date_text(consolidation.approved_at),
+                    "status": _status_text(consolidation.status),
+                    "requester": request.requester.full_name,
+                    "code": item.material.code,
+                    "material": item.material.name,
+                    "unit": item.material.unit,
+                    "requested": _quantity(item.quantity_requested),
+                    "approved": _quantity(item.quantity_approved),
+                })
+
+    # --------------------------------------------------------
+    # 3. CONSOLIDACIONES APROBADAS POR SUPERVISIÓN
+    # --------------------------------------------------------
+
+    elif report_key == "supervisor-consolidations":
+        statement = (
+            select(ConsolidatedRequest)
+            .options(
+                selectinload(ConsolidatedRequest.items)
+                .selectinload(
+                    ConsolidatedRequestItem.request_item
+                )
+                .selectinload(RequestItem.material),
+
+                selectinload(ConsolidatedRequest.items)
+                .selectinload(
+                    ConsolidatedRequestItem.request_item
+                )
+                .selectinload(RequestItem.request)
+                .selectinload(MaterialRequest.requester),
+
+                selectinload(ConsolidatedRequest.secretary),
+            )
+            .where(
+                ConsolidatedRequest.approved_by_id == current_user.id,
+                ConsolidatedRequest.status.in_([
+                    "APPROVED",
+                    "SENT_TO_WAREHOUSE",
+                    "COMPLETED",
+                ]),
+            )
+            .order_by(ConsolidatedRequest.approved_at.desc())
+        )
+
+        statement = _date_filter(
+            statement,
+            ConsolidatedRequest.approved_at,
+            date_from,
+            date_to,
+        )
+
+        consolidations = db.scalars(statement).unique().all()
+
+        for consolidation in consolidations:
+            for consolidated_item in consolidation.items:
+                item = consolidated_item.request_item
+                request = item.request
+
+                rows.append({
+                    "consolidation": _short_id(consolidation.id),
+                    "approved_at": _date_text(consolidation.approved_at),
+                    "secretary": (
+                        consolidation.secretary.full_name
+                        if consolidation.secretary
+                        else "—"
+                    ),
+                    "requester": request.requester.full_name,
+                    "code": item.material.code,
+                    "material": item.material.name,
+                    "unit": item.material.unit,
+                    "requested": _quantity(item.quantity_requested),
+                    "approved": _quantity(item.quantity_approved),
+                })
+
+    # --------------------------------------------------------
+    # 4. EXISTENCIAS DE ALMACÉN
+    # --------------------------------------------------------
+
+    elif report_key == "warehouse-inventory":
+        statement = (
+            select(Inventory)
+            .options(selectinload(Inventory.material))
+            .join(Material)
+            .order_by(Material.code)
+        )
+
+        inventories = db.scalars(statement).unique().all()
+
+        for inventory in inventories:
+            material = inventory.material
+
+            if not material.is_active:
+                continue
+
+            rows.append({
+                "code": material.code,
+                "material": material.name,
+                "description": material.description or "—",
+                "unit": material.unit,
+                "quantity": _quantity(inventory.quantity),
+                "minimum": _quantity(inventory.min_quantity),
+                "status": (
+                    "Stock bajo"
+                    if inventory.quantity <= inventory.min_quantity
+                    else "Disponible"
+                ),
+            })
+
+    # --------------------------------------------------------
+    # 5. ENTREGAS DE ALMACÉN
+    # --------------------------------------------------------
+
+    elif report_key == "warehouse-deliveries":
+        from app.models import InventoryMovement
+
+        statement = (
+            select(InventoryMovement)
+            .options(
+                selectinload(InventoryMovement.inventory)
+                .selectinload(Inventory.material),
+
+                selectinload(InventoryMovement.request)
+                .selectinload(MaterialRequest.requester),
+
+                selectinload(InventoryMovement.request_item),
+            )
+            .where(
+                InventoryMovement.request_id.is_not(None),
+                InventoryMovement.request_item_id.is_not(None),
+                InventoryMovement.movement_type == "EXIT",
+            )
+            .order_by(InventoryMovement.created_at.desc())
+        )
+
+        statement = _date_filter(
+            statement,
+            InventoryMovement.created_at,
+            date_from,
+            date_to,
+        )
+
+        movements = db.scalars(statement).unique().all()
+
+        for movement in movements:
+            request = movement.request
+            item = movement.request_item
+            material = movement.inventory.material
+
+            rows.append({
+                "request": _short_id(request.id),
+                "date": _date_text(movement.created_at),
+                "requester": request.requester.full_name,
+                "code": material.code,
+                "material": material.name,
+                "unit": material.unit,
+                "requested": _quantity(item.quantity_requested),
+                "approved": _quantity(item.quantity_approved),
+                "delivered": _quantity(movement.quantity),
+                "remaining": _quantity(movement.new_quantity),
+            })
+
+    result["rows"] = rows
+    result["total_records"] = len(rows)
+
+    
+    result["summary"] = {
+        "requested": _sum_quantity(rows, "requested"),
+        "approved": _sum_quantity(rows, "approved"),
+        "delivered": _sum_quantity(rows, "delivered"),
+    }
+
+
+    return result
+
+
+def _pdf_styles():
+    styles = getSampleStyleSheet()
+
+    styles.add(ParagraphStyle(
+        name="ReportHeading",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=17,
+        leading=21,
+        alignment=TA_LEFT,
+        textColor=colors.HexColor("#1E3558"),
+        spaceAfter=5,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ReportMeta",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=11,
+        textColor=colors.HexColor("#64748B"),
+        spaceAfter=3,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ReportCell",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=7,
+        leading=9,
+        textColor=colors.HexColor("#263449"),
+        wordWrap="CJK",
+        splitLongWords=1,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ReportHeaderCell",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=7,
+        leading=8,
+        alignment=TA_CENTER,
+        textColor=colors.white,
+        wordWrap="CJK",
+    ))
+
+    styles.add(ParagraphStyle(
+        name="ReportSummary",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=11,
+        textColor=colors.HexColor("#334155"),
+    ))
+
+    return styles
+
+
+def _safe_paragraph(value, style):
+    text = "—" if value is None or value == "" else str(value)
+    return Paragraph(escape(text), style)
+
+
+def _draw_page(canvas, document):
+    canvas.saveState()
+
+    page_width, page_height = landscape(A4)
+
+    canvas.setStrokeColor(colors.HexColor("#DCE3EC"))
+    canvas.setLineWidth(0.5)
+    canvas.line(
+        12 * mm,
+        10 * mm,
+        page_width - 12 * mm,
+        10 * mm,
+    )
+
+    canvas.setFont("Helvetica", 7)
+    canvas.setFillColor(colors.HexColor("#64748B"))
+
+    canvas.drawString(
+        12 * mm,
+        6 * mm,
+        "AssetFlow | Reporte generado por el sistema",
+    )
+
+    canvas.drawRightString(
+        page_width - 12 * mm,
+        6 * mm,
+        f"Página {document.page}",
+    )
+
+    canvas.restoreState()
+
+
+def report_pdf(report_data: dict) -> bytes:
+    report_key = report_data["report_key"]
+    definition = REPORTS[report_key]
+
     buffer = BytesIO()
 
     document = SimpleDocTemplate(
@@ -64,700 +582,144 @@ def _pdf_document(title: str, subtitle: str = ""):
         pagesize=landscape(A4),
         rightMargin=12 * mm,
         leftMargin=12 * mm,
-        topMargin=15 * mm,
-        bottomMargin=15 * mm,
-        title=title,
+        topMargin=13 * mm,
+        bottomMargin=17 * mm,
+        title=report_data["title"],
         author="AssetFlow",
+        pageCompression=1,
     )
 
-    styles = getSampleStyleSheet()
-
-    styles.add(
-        ParagraphStyle(
-            name="ReportTitle",
-            parent=styles["Title"],
-            fontName="Helvetica-Bold",
-            fontSize=17,
-            leading=21,
-            alignment=TA_LEFT,
-            textColor=colors.HexColor("#1F365C"),
-            spaceAfter=5,
-        )
-    )
-
-    styles.add(
-        ParagraphStyle(
-            name="ReportSubtitle",
-            parent=styles["Normal"],
-            fontSize=9,
-            leading=13,
-            textColor=colors.HexColor("#64748B"),
-            spaceAfter=12,
-        )
-    )
-
-    styles.add(
-        ParagraphStyle(
-            name="SmallCell",
-            parent=styles["Normal"],
-            fontSize=7,
-            leading=9,
-            wordWrap="CJK",
-        )
-    )
-
-    styles.add(
-        ParagraphStyle(
-            name="SmallCellCenter",
-            parent=styles["SmallCell"],
-            alignment=TA_CENTER,
-        )
-    )
+    styles = _pdf_styles()
 
     story = [
-        Paragraph(title, styles["ReportTitle"]),
+        Paragraph(
+            escape(report_data["title"]),
+            styles["ReportHeading"],
+        ),
+        Paragraph(
+            f"Responsable: {escape(report_data['generated_by'])}",
+            styles["ReportMeta"],
+        ),
+        Paragraph(
+            f"Generado: {escape(report_data['generated_at'])}",
+            styles["ReportMeta"],
+        ),
     ]
 
-    if subtitle:
-        story.append(
-            Paragraph(subtitle, styles["ReportSubtitle"])
+    if report_data["date_from"] or report_data["date_to"]:
+        period = (
+            f"Período: {report_data['date_from'] or 'Inicio'} "
+            f"al {report_data['date_to'] or 'Actualidad'}"
         )
+    else:
+        period = "Período: Todo el historial disponible"
 
-    return buffer, document, story, styles
+    story.append(Paragraph(escape(period), styles["ReportMeta"]))
+    story.append(Spacer(1, 5 * mm))
 
+    summary_data = [[
+        _safe_paragraph(
+            f"Registros: {report_data['total_records']}",
+            styles["ReportSummary"],
+        ),
+        _safe_paragraph(
+            f"Cantidad solicitada: {report_data['summary']['requested']}",
+            styles["ReportSummary"],
+        ),
+        _safe_paragraph(
+            f"Cantidad aprobada: {report_data['summary']['approved']}",
+            styles["ReportSummary"],
+        ),
+        _safe_paragraph(
+            f"Cantidad entregada: {report_data['summary']['delivered']}",
+            styles["ReportSummary"],
+        ),
+    ]]
 
-def _build_table(headers, rows, widths):
-    data = [headers]
+    summary_table = Table(
+        summary_data,
+        colWidths=[
+            document.width * 0.25,
+            document.width * 0.25,
+            document.width * 0.25,
+            document.width * 0.25,
+        ],
+    )
 
-    for row in rows:
-        data.append(row)
+    summary_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F1F5F9")),
+        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#DCE3EC")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#DCE3EC")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+    ]))
 
-    table = Table(
-        data,
+    story.append(summary_table)
+    story.append(Spacer(1, 5 * mm))
+
+    columns = definition["columns"]
+
+    headers = [
+        _safe_paragraph(label, styles["ReportHeaderCell"])
+        for _, label, _ in columns
+    ]
+
+    table_data = [headers]
+
+    if report_data["rows"]:
+        for row in report_data["rows"]:
+            table_data.append([
+                _safe_paragraph(row.get(key, "—"), styles["ReportCell"])
+                for key, _, _ in columns
+            ])
+    else:
+        empty_cell = Paragraph(
+            "No existen registros para el período seleccionado.",
+            styles["ReportCell"],
+        )
+        table_data.append([empty_cell] + [""] * (len(columns) - 1))
+
+    total_weight = sum(weight for _, _, weight in columns)
+
+    widths = [
+        document.width * (weight / total_weight)
+        for _, _, weight in columns
+    ]
+
+    table = LongTable(
+        table_data,
         colWidths=widths,
         repeatRows=1,
         hAlign="LEFT",
+        splitByRow=1,
+        repeatCols=0,
     )
 
-    table.setStyle(
-        TableStyle(
-            [
-                (
-                    "BACKGROUND",
-                    (0, 0),
-                    (-1, 0),
-                    colors.HexColor("#263D63"),
-                ),
-                (
-                    "TEXTCOLOR",
-                    (0, 0),
-                    (-1, 0),
-                    colors.white,
-                ),
-                (
-                    "FONTNAME",
-                    (0, 0),
-                    (-1, 0),
-                    "Helvetica-Bold",
-                ),
-                (
-                    "FONTSIZE",
-                    (0, 0),
-                    (-1, 0),
-                    8,
-                ),
-                (
-                    "FONTSIZE",
-                    (0, 1),
-                    (-1, -1),
-                    7,
-                ),
-                (
-                    "GRID",
-                    (0, 0),
-                    (-1, -1),
-                    0.35,
-                    colors.HexColor("#DCE3EC"),
-                ),
-                (
-                    "VALIGN",
-                    (0, 0),
-                    (-1, -1),
-                    "MIDDLE",
-                ),
-                (
-                    "LEFTPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    5,
-                ),
-                (
-                    "RIGHTPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    5,
-                ),
-                (
-                    "TOPPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    5,
-                ),
-                (
-                    "BOTTOMPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    5,
-                ),
-                (
-                    "ROWBACKGROUNDS",
-                    (0, 1),
-                    (-1, -1),
-                    [
-                        colors.white,
-                        colors.HexColor("#F4F7FB"),
-                    ],
-                ),
-            ]
-        )
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#263D63")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#DCE3EC")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [
+            colors.white,
+            colors.HexColor("#F7F9FC"),
+        ]),
+    ]))
+
+    story.append(table)
+
+    document.build(
+        story,
+        onFirstPage=_draw_page,
+        onLaterPages=_draw_page,
     )
 
-    return table
-
-
-def _finish_pdf(buffer, document, story) -> bytes:
-    document.build(story)
     buffer.seek(0)
     return buffer.getvalue()
-
-
-def _format_date(value):
-    if value is None:
-        return "—"
-
-    return value.strftime("%d/%m/%Y %H:%M")
-
-
-def _format_quantity(value):
-    if value is None:
-        return "0"
-
-    return f"{Decimal(value):,.2f}"
-
-
-def _paragraph(value, styles):
-    safe_value = (
-        str(value)
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
-
-    return Paragraph(
-        safe_value,
-        styles["SmallCell"],
-    )
-
-
-# ============================================================
-# 1. REPORTE PERSONAL DE SOLICITUDES
-# ============================================================
-
-def personal_requests_pdf(
-    db: Session,
-    current_user: User,
-    date_from: date | None = None,
-    date_to: date | None = None,
-) -> bytes:
-
-    statement = (
-        select(MaterialRequest)
-        .options(
-            selectinload(MaterialRequest.items).selectinload(
-                RequestItem.material
-            ),
-            selectinload(MaterialRequest.approved_by),
-        )
-        .where(
-            MaterialRequest.requester_id == current_user.id
-        )
-        .order_by(MaterialRequest.created_at.desc())
-    )
-
-    statement = _date_filter(
-        statement,
-        MaterialRequest.created_at,
-        date_from,
-        date_to,
-    )
-
-    requests = db.scalars(statement).unique().all()
-
-    buffer, document, story, styles = _pdf_document(
-        "Reporte personal de solicitudes",
-        (
-            f"Usuario: {current_user.full_name} | "
-            f"Generado: {_format_date(datetime.now())}"
-        ),
-    )
-
-    rows = []
-
-    for request in requests:
-        for item in request.items:
-            rows.append(
-                [
-                    str(request.id)[:8].upper(),
-                    _format_date(request.created_at),
-                    request.status,
-                    item.material.code,
-                    item.material.name,
-                    item.material.unit,
-                    _format_quantity(item.quantity_requested),
-                    _format_quantity(item.quantity_approved),
-                    _format_quantity(item.quantity_delivered),
-                ]
-            )
-
-    if not rows:
-        rows.append(["No existen solicitudes para el período seleccionado"] + [""] * 8)
-
-    story.append(
-        _build_table(
-            [
-                "Solicitud",
-                "Fecha",
-                "Estado",
-                "Código",
-                "Material",
-                "Unidad",
-                "Solicitado",
-                "Aprobado",
-                "Entregado",
-            ],
-            rows,
-            [
-                22 * mm,
-                28 * mm,
-                25 * mm,
-                20 * mm,
-                45 * mm,
-                15 * mm,
-                20 * mm,
-                20 * mm,
-                20 * mm,
-            ],
-        )
-    )
-
-    return _finish_pdf(buffer, document, story)
-
-
-# ============================================================
-# 2. REPORTE DE CONSOLIDACIONES DE SECRETARÍA
-# ============================================================
-
-def secretary_consolidations_pdf(
-    db: Session,
-    current_user: User,
-    date_from: date | None = None,
-    date_to: date | None = None,
-) -> bytes:
-
-    statement = (
-        select(ConsolidatedRequest)
-        .options(
-            selectinload(ConsolidatedRequest.items)
-            .selectinload(
-                ConsolidatedRequestItem.request_item
-            )
-            .selectinload(RequestItem.material),
-
-            selectinload(ConsolidatedRequest.items)
-            .selectinload(
-                ConsolidatedRequestItem.request_item
-            )
-            .selectinload(RequestItem.request)
-            .selectinload(MaterialRequest.requester),
-
-            selectinload(ConsolidatedRequest.approved_by),
-        )
-        .where(
-            ConsolidatedRequest.secretary_id == current_user.id
-        )
-        .order_by(ConsolidatedRequest.created_at.desc())
-    )
-
-    statement = _date_filter(
-        statement,
-        ConsolidatedRequest.created_at,
-        date_from,
-        date_to,
-    )
-
-    consolidations = db.scalars(statement).unique().all()
-
-    buffer, document, story, styles = _pdf_document(
-        "Reporte de consolidaciones de secretaría",
-        (
-            f"Secretario/a: {current_user.full_name} | "
-            f"Generado: {_format_date(datetime.now())}"
-        ),
-    )
-
-    rows = []
-
-    for consolidation in consolidations:
-        for consolidated_item in consolidation.items:
-            item = consolidated_item.request_item
-            request = item.request
-
-            rows.append(
-                [
-                    str(consolidation.id)[:8].upper(),
-                    _format_date(consolidation.created_at),
-                    _format_date(consolidation.approved_at),
-                    consolidation.status,
-                    request.requester.full_name,
-                    item.material.code,
-                    item.material.name,
-                    item.material.unit,
-                    _format_quantity(item.quantity_requested),
-                    _format_quantity(item.quantity_approved),
-                ]
-            )
-
-    if not rows:
-        rows.append(["No existen consolidaciones para el período seleccionado"] + [""] * 9)
-
-    story.append(
-        _build_table(
-            [
-                "Consolidación",
-                "Creación",
-                "Aprobación",
-                "Estado",
-                "Solicitante",
-                "Código",
-                "Material",
-                "Unidad",
-                "Solicitado",
-                "Aprobado",
-            ],
-            rows,
-            [
-                19 * mm,
-                25 * mm,
-                25 * mm,
-                23 * mm,
-                32 * mm,
-                17 * mm,
-                35 * mm,
-                13 * mm,
-                20 * mm,
-                20 * mm,
-            ],
-        )
-    )
-
-    return _finish_pdf(buffer, document, story)
-
-
-# ============================================================
-# 3. REPORTE DE CONSOLIDACIONES APROBADAS POR SUPERVISOR
-# ============================================================
-
-def supervisor_consolidations_pdf(
-    db: Session,
-    current_user: User,
-    date_from: date | None = None,
-    date_to: date | None = None,
-) -> bytes:
-
-    statement = (
-        select(ConsolidatedRequest)
-        .options(
-            selectinload(ConsolidatedRequest.items)
-            .selectinload(
-                ConsolidatedRequestItem.request_item
-            )
-            .selectinload(RequestItem.material),
-
-            selectinload(ConsolidatedRequest.items)
-            .selectinload(
-                ConsolidatedRequestItem.request_item
-            )
-            .selectinload(RequestItem.request)
-            .selectinload(MaterialRequest.requester),
-
-            selectinload(ConsolidatedRequest.secretary),
-        )
-        .where(
-            ConsolidatedRequest.approved_by_id == current_user.id,
-            ConsolidatedRequest.status.in_(
-                [
-                    "APPROVED",
-                    "SENT_TO_WAREHOUSE",
-                    "COMPLETED",
-                ]
-            ),
-        )
-        .order_by(ConsolidatedRequest.approved_at.desc())
-    )
-
-    statement = _date_filter(
-        statement,
-        ConsolidatedRequest.approved_at,
-        date_from,
-        date_to,
-    )
-
-    consolidations = db.scalars(statement).unique().all()
-
-    buffer, document, story, styles = _pdf_document(
-        "Reporte de consolidaciones aprobadas",
-        (
-            f"Supervisor: {current_user.full_name} | "
-            f"Generado: {_format_date(datetime.now())}"
-        ),
-    )
-
-    rows = []
-
-    for consolidation in consolidations:
-        for consolidated_item in consolidation.items:
-            item = consolidated_item.request_item
-            request = item.request
-
-            rows.append(
-                [
-                    str(consolidation.id)[:8].upper(),
-                    _format_date(consolidation.approved_at),
-                    consolidation.secretary.full_name
-                    if consolidation.secretary
-                    else "—",
-                    request.requester.full_name,
-                    item.material.code,
-                    item.material.name,
-                    item.material.unit,
-                    _format_quantity(item.quantity_requested),
-                    _format_quantity(item.quantity_approved),
-                ]
-            )
-
-    if not rows:
-        rows.append(["No existen consolidaciones aprobadas para el período seleccionado"] + [""] * 8)
-
-    story.append(
-        _build_table(
-            [
-                "Consolidación",
-                "Aprobación",
-                "Secretaría",
-                "Solicitante",
-                "Código",
-                "Material",
-                "Unidad",
-                "Solicitado",
-                "Aprobado",
-            ],
-            rows,
-            [
-                20 * mm,
-                27 * mm,
-                30 * mm,
-                32 * mm,
-                18 * mm,
-                40 * mm,
-                13 * mm,
-                20 * mm,
-                20 * mm,
-            ],
-        )
-    )
-
-    return _finish_pdf(buffer, document, story)
-
-
-# ============================================================
-# 4. REPORTE DE EXISTENCIAS DE ALMACÉN
-# ============================================================
-
-def warehouse_inventory_pdf(db: Session) -> bytes:
-
-    statement = (
-        select(Inventory)
-        .options(
-            selectinload(Inventory.material)
-        )
-        .join(Material)
-        .order_by(Material.code)
-    )
-
-    inventories = db.scalars(statement).unique().all()
-
-    buffer, document, story, styles = _pdf_document(
-        "Reporte de materiales disponibles",
-        f"Generado: {_format_date(datetime.now())}",
-    )
-
-    rows = []
-
-    for inventory in inventories:
-        material = inventory.material
-
-        if not material.is_active:
-            continue
-
-        rows.append(
-            [
-                material.code,
-                material.name,
-                material.description or "—",
-                material.unit,
-                _format_quantity(inventory.quantity),
-                _format_quantity(inventory.min_quantity),
-                (
-                    "STOCK BAJO"
-                    if inventory.quantity <= inventory.min_quantity
-                    else "DISPONIBLE"
-                ),
-            ]
-        )
-
-    if not rows:
-        rows.append(["No existen materiales disponibles"] + [""] * 6)
-
-    story.append(
-        _build_table(
-            [
-                "Código",
-                "Material",
-                "Descripción",
-                "Unidad",
-                "Existencia",
-                "Mínimo",
-                "Estado",
-            ],
-            rows,
-            [
-                25 * mm,
-                45 * mm,
-                75 * mm,
-                20 * mm,
-                25 * mm,
-                25 * mm,
-                30 * mm,
-            ],
-        )
-    )
-
-    return _finish_pdf(buffer, document, story)
-
-
-# ============================================================
-# 5. REPORTE DE MATERIALES ENTREGADOS
-# ============================================================
-
-
-def warehouse_deliveries_pdf(
-    db: Session,
-    date_from: date | None = None,
-    date_to: date | None = None,
-) -> bytes:
-
-    from app.models import InventoryMovement
-
-    statement = (
-        select(InventoryMovement)
-        .options(
-            selectinload(InventoryMovement.inventory)
-            .selectinload(Inventory.material),
-
-            selectinload(InventoryMovement.request)
-            .selectinload(MaterialRequest.requester),
-
-            selectinload(InventoryMovement.request_item),
-        )
-        .where(
-            InventoryMovement.request_id.is_not(None),
-            InventoryMovement.request_item_id.is_not(None),
-            InventoryMovement.movement_type == "EXIT",
-        )
-        .order_by(InventoryMovement.created_at.desc())
-    )
-
-    statement = _date_filter(
-        statement,
-        InventoryMovement.created_at,
-        date_from,
-        date_to,
-    )
-
-    movements = db.scalars(statement).unique().all()
-
-    buffer, document, story, styles = _pdf_document(
-        "Reporte de materiales entregados",
-        f"Generado: {_format_date(datetime.now())}",
-    )
-
-    rows = []
-
-    for movement in movements:
-        request = movement.request
-        request_item = movement.request_item
-        material = movement.inventory.material
-
-        rows.append(
-            [
-                str(request.id)[:8].upper(),
-                _format_date(movement.created_at),
-                request.requester.full_name,
-                material.code,
-                material.name,
-                material.unit,
-                _format_quantity(request_item.quantity_requested),
-                _format_quantity(request_item.quantity_approved),
-                _format_quantity(movement.quantity),
-                _format_quantity(movement.new_quantity),
-            ]
-        )
-
-    if not rows:
-        rows.append(
-            ["No existen entregas para el período seleccionado"]
-            + [""] * 9
-        )
-
-    story.append(
-        _build_table(
-            [
-                "Solicitud",
-                "Fecha entrega",
-                "Solicitante",
-                "Código",
-                "Material",
-                "Unidad",
-                "Solicitado",
-                "Aprobado",
-                "Entregado",
-                "Stock restante",
-            ],
-            rows,
-            [
-                19 * mm,
-                26 * mm,
-                32 * mm,
-                17 * mm,
-                35 * mm,
-                13 * mm,
-                20 * mm,
-                20 * mm,
-                20 * mm,
-                23 * mm,
-            ],
-        )
-    )
-
-    return _finish_pdf(buffer, document, story)
-

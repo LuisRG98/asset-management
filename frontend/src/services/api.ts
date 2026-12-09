@@ -68,6 +68,7 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
+
 async function downloadPdf(
   endpoint: string,
   dateFrom?: string,
@@ -128,6 +129,7 @@ async function downloadPdf(
     URL.revokeObjectURL(objectUrl);
   }, 1000);
 }
+
 
 export const api = {
   // AUTENTICACIÓN
@@ -333,4 +335,41 @@ export const api = {
   ) {
     return downloadPdf(endpoint, dateFrom, dateTo);
   },
+
+
+  getReportData(
+    endpoint: string,
+    dateFrom?: string,
+    dateTo?: string,
+  ) {
+    const query = new URLSearchParams();
+
+    if (dateFrom) query.set("date_from", dateFrom);
+    if (dateTo) query.set("date_to", dateTo);
+
+    const queryString = query.toString();
+
+    return request<{
+      report_key: string;
+      title: string;
+      generated_at: string;
+      generated_by: string;
+      date_from: string | null;
+      date_to: string | null;
+      total_records: number;
+      summary: {
+        requested: string;
+        approved: string;
+        delivered: string;
+      };
+      columns: {
+        key: string;
+        label: string;
+      }[];
+      rows: Record<string, string>[];
+    }>(
+      `${endpoint}${queryString ? `?${queryString}` : ""}`,
+    );
+  },
+
 };
