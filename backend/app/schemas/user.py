@@ -17,6 +17,7 @@ ALLOWED_ROLES = {
     "EMPLOYEE",
     "SUPERVISOR",
     "WAREHOUSE",
+    "SECRETARY",
 }
 
 
@@ -27,6 +28,7 @@ class UserCreate(BaseModel):
 
     primary_supervisor_id: uuid.UUID | None = None
     alternate_supervisor_id: uuid.UUID | None = None
+    secretary_id: uuid.UUID | None = None
 
     @field_validator("full_name")
     @classmethod
@@ -46,9 +48,9 @@ class UserCreate(BaseModel):
     @field_validator("roles")
     @classmethod
     def validate_roles(cls, values: list[str]) -> list[str]:
-        normalized = list(dict.fromkeys(
-            role.strip().upper() for role in values
-        ))
+        normalized = list(
+            dict.fromkeys(role.strip().upper() for role in values)
+        )
 
         if not normalized:
             raise ValueError("Debe asignarse al menos un rol")
@@ -63,6 +65,11 @@ class UserCreate(BaseModel):
         if "WAREHOUSE" in normalized and "SUPERVISOR" in normalized:
             raise ValueError(
                 "WAREHOUSE y SUPERVISOR son roles incompatibles"
+            )
+
+        if "WAREHOUSE" in normalized and "SECRETARY" in normalized:
+            raise ValueError(
+                "WAREHOUSE y SECRETARY son roles incompatibles"
             )
 
         return normalized
@@ -92,6 +99,7 @@ class UserUpdate(BaseModel):
 
     primary_supervisor_id: uuid.UUID | None = None
     alternate_supervisor_id: uuid.UUID | None = None
+    secretary_id: uuid.UUID | None = None
 
     @field_validator("full_name")
     @classmethod
@@ -99,7 +107,12 @@ class UserUpdate(BaseModel):
         if value is None:
             return None
 
-        return " ".join(value.strip().split())
+        normalized = " ".join(value.strip().split())
+
+        if not normalized:
+            raise ValueError("El nombre no puede estar vacío")
+
+        return normalized
 
     @field_validator("email")
     @classmethod
@@ -118,9 +131,9 @@ class UserUpdate(BaseModel):
         if values is None:
             return None
 
-        normalized = list(dict.fromkeys(
-            role.strip().upper() for role in values
-        ))
+        normalized = list(
+            dict.fromkeys(role.strip().upper() for role in values)
+        )
 
         invalid_roles = set(normalized) - ALLOWED_ROLES
 
@@ -132,6 +145,11 @@ class UserUpdate(BaseModel):
         if "WAREHOUSE" in normalized and "SUPERVISOR" in normalized:
             raise ValueError(
                 "WAREHOUSE y SUPERVISOR son roles incompatibles"
+            )
+
+        if "WAREHOUSE" in normalized and "SECRETARY" in normalized:
+            raise ValueError(
+                "WAREHOUSE y SECRETARY son roles incompatibles"
             )
 
         return normalized
@@ -156,6 +174,7 @@ class UserResponse(BaseModel):
 
     primary_supervisor_id: uuid.UUID | None
     alternate_supervisor_id: uuid.UUID | None
+    secretary_id: uuid.UUID | None
 
     created_at: datetime
     updated_at: datetime

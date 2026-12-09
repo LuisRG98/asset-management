@@ -16,13 +16,23 @@ class UserReporting(Base):
         primary_key=True,
     )
 
-    primary_supervisor_id: Mapped[uuid.UUID | None] = mapped_column(
+    primary_supervisor_id: Mapped[
+        uuid.UUID | None
+    ] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=True,
     )
 
-    alternate_supervisor_id: Mapped[uuid.UUID | None] = mapped_column(
+    alternate_supervisor_id: Mapped[
+        uuid.UUID | None
+    ] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+
+    secretary_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=True,
@@ -42,4 +52,9 @@ class UserReporting(Base):
     alternate_supervisor = relationship(
         "User",
         foreign_keys=[alternate_supervisor_id],
+    )
+
+    secretary = relationship(
+        "User",
+        foreign_keys=[secretary_id],
     )

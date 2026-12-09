@@ -40,7 +40,9 @@ def to_user_response(user: User) -> UserResponse:
         email=user.email,
         is_active=user.is_active,
         must_change_password=user.must_change_password,
-        is_available_for_approvals=user.is_available_for_approvals,
+        is_available_for_approvals=(
+            user.is_available_for_approvals
+        ),
         roles=[role.name for role in user.roles],
         primary_supervisor_id=(
             reporting.primary_supervisor_id
@@ -48,6 +50,10 @@ def to_user_response(user: User) -> UserResponse:
         ),
         alternate_supervisor_id=(
             reporting.alternate_supervisor_id
+            if reporting else None
+        ),
+        secretary_id=(
+            reporting.secretary_id
             if reporting else None
         ),
         created_at=user.created_at,
@@ -75,7 +81,10 @@ def create_user_endpoint(
     )
 
 
-@router.get("/supervisors", response_model=list[UserResponse])
+@router.get(
+    "/supervisors",
+    response_model=list[UserResponse],
+)
 def get_supervisors(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -93,20 +102,82 @@ def get_supervisors(
     supervisors = [
         user
         for user in users
-        if "SUPERVISOR" in {role.name for role in user.roles}
-        and "WAREHOUSE" not in {role.name for role in user.roles}
+        if (
+            "SUPERVISOR"
+            in {role.name for role in user.roles}
+        )
+        and (
+            "WAREHOUSE"
+            not in {role.name for role in user.roles}
+        )
     ]
 
-    return [to_user_response(user) for user in supervisors]
+    return [
+        to_user_response(user)
+        for user in supervisors
+    ]
 
 
-@router.get("", response_model=list[UserResponse])
+@router.get(
+    "/secretaries",
+    response_model=list[UserResponse],
+)
+def get_secretaries(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    users = db.scalars(
+        select(User)
+        .options(
+            selectinload(User.roles),
+            selectinload(User.reporting),
+        )
+        .where(User.is_active.is_(True))
+        .order_by(User.full_name)
+    ).unique().all()
+
+    secretaries = [
+        user
+        for user in users
+        if (
+            "SECRETARY"
+            in {role.name for role in user.roles}
+        )
+        and (
+            "WAREHOUSE"
+            not in {role.name for role in user.roles}
+        )
+    ]
+
+    return [
+        to_user_response(user)
+        for user in secretaries
+    ]
+
+
+@router.get(
+    "",
+    response_model=list[UserResponse],
+)
 def get_users(
-    search: str | None = Query(default=None, max_length=100),
-    role: str | None = Query(default=None, max_length=30),
+    search: str | None = Query(
+        default=None,
+        max_length=100,
+    ),
+    role: str | None = Query(
+        default=None,
+        max_length=30,
+    ),
     active: bool | None = None,
-    limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    limit: int = Query(
+        default=50,
+        ge=1,
+        le=100,
+    ),
+    offset: int = Query(
+        default=0,
+        ge=0,
+    ),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
@@ -123,7 +194,10 @@ def get_users(
     ]
 
 
-@router.get("/{user_id}", response_model=UserResponse)
+@router.get(
+    "/{user_id}",
+    response_model=UserResponse,
+)
 def get_user_endpoint(
     user_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -134,7 +208,10 @@ def get_user_endpoint(
     return to_user_response(user)
 
 
-@router.patch("/{user_id}", response_model=UserResponse)
+@router.patch(
+    "/{user_id}",
+    response_model=UserResponse,
+)
 def update_user_endpoint(
     user_id: uuid.UUID,
     data: UserUpdate,
@@ -143,9 +220,16 @@ def update_user_endpoint(
 ):
     user = get_user_by_id(db, user_id)
 
-    updated_user = update_user(db, user, data)
+    updated_user = update_user(
+        db,
+        user,
+        data,
+    )
 
-    updated_user = get_user_by_id(db, updated_user.id)
+    updated_user = get_user_by_id(
+        db,
+        updated_user.id,
+    )
 
     return to_user_response(updated_user)
 
@@ -174,7 +258,10 @@ def update_user_status_endpoint(
         data.is_active,
     )
 
-    updated_user = get_user_by_id(db, updated_user.id)
+    updated_user = get_user_by_id(
+        db,
+        updated_user.id,
+    )
 
     return to_user_response(updated_user)
 
@@ -196,12 +283,21 @@ def update_approval_availability(
 
     user = get_user_by_id(db, user_id)
 
-    roles = {role.name for role in user.roles}
+    roles = {
+        role.name
+        for role in user.roles
+    }
 
-    if "SUPERVISOR" not in roles or "WAREHOUSE" in roles:
+    if (
+        "SUPERVISOR" not in roles
+        or "WAREHOUSE" in roles
+    ):
         raise HTTPException(
             status_code=400,
-            detail="El usuario seleccionado no es un supervisor válido",
+            detail=(
+                "El usuario seleccionado no es "
+                "un supervisor válido"
+            ),
         )
 
     user.is_available_for_approvals = (
@@ -211,6 +307,9 @@ def update_approval_availability(
     db.commit()
     db.refresh(user)
 
-    user = get_user_by_id(db, user.id)
+    user = get_user_by_id(
+        db,
+        user.id,
+    )
 
     return to_user_response(user)
